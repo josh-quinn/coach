@@ -1,0 +1,24 @@
+# What agent skills set up in this repository, and the answers they were given.
+# Agents: read this before setting the repo up again. Don't start over: confirm these answers
+# still hold, run jq-repo-setup's scripts/check-setup.py, and fix only what it reports.
+# Keep it true; update it when a decision changes.
+schema: 1
+setup:
+  skill: jq-repo-setup
+  date: 2026-12-11
+  visibility: private
+  project_type: tool              # a Rust CLI now; an app will follow (revisit the profile then)
+  team: solo
+  github_plan: pro
+  owner: Josh Quinn (personal project)
+  licence: none yet               # no LICENSE file; crate has publish = false
+  languages: [rust]
+  target: OSPS Baseline level 1 and 2 controls that apply to a private repository
+  security_contact: jbq.dev@gmail.com
+  decisions: docs/adr/            # 0002 records this setup
+  skipped:                        # controls left out on purpose, with the reason
+    - OSPS-QA-07.01: solo maintainer, no second reviewer (ruleset requires 0 approvals)
+    - release signing and provenance (Sigstore, SLSA): they write to the public Rekor log; checksums only
+    - CodeQL, secret-scanning push protection, dependency review: need GitHub Advanced Security on private repos; replaced by Opengrep, gitleaks hook + CI, cargo-deny
+    - private vulnerability reporting, CODE_OF_CONDUCT, Scorecard: public repos only
+    - OpenSSF Best Practices badge: repo is private; run jq-openssf-passing when it goes public
