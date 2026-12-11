@@ -41,6 +41,6 @@ jobs:
           git -C "$RUNNER_TEMP/rules" checkout -q FETCH_HEAD
       - name: Scan Rust sources (fails on any finding)
         run: |
-          "$RUNNER_TEMP/opengrep" scan --error --metrics=off \
+          "$RUNNER_TEMP/opengrep" scan --error \
             --config "$RUNNER_TEMP/rules/rust" --config "$RUNNER_TEMP/rules/generic/secrets" \
             src
