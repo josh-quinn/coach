@@ -25,3 +25,10 @@ still to come from the owner.
 - 2026-12-11 repo-setup: skeleton CLI (`--version`, `--help`), governance docs, ADRs, hooks,
   Makefile, CI (ci, security, sast, release), Dependabot, cargo-deny policy.
   Next: first feature once the owner describes coach.
+- 2026-12-11 repo-setup (done): repo created private at josh-quinn/coach; settings applied
+  (squash-only merges, Dependabot alerts + security fixes, read-only GITHUB_TOKEN, ruleset
+  "protect main": PR + 7 required checks, 0 approvals, no force-push/deletion).
+  Gotchas: opengrep v1.33.1 has no `--metrics` flag (skill template bug); zizmor must scan
+  the repo root, not only .github/workflows, or it misses dependabot.yml findings; opengrep's
+  rust `args` audit rule flags every std::env::args() call (suppressed on one line with reason).
+  Next: owner describes coach (README one-liner), then the first real feature.
