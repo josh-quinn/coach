@@ -1,0 +1,8 @@
+[
+  {
+    "id": "repo-setup",
+    "description": "Repository set up per jq-repo-setup: docs, hooks, make check, CI gates, Dependabot, release workflow, setup record",
+    "acceptance": "make check && uv run --no-project --with pyyaml python -I ~/.claude/skills/jq-repo-setup/scripts/check-setup.py .",
+    "passes": false
+  }
+]
