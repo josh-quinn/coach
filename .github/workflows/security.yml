@@ -6,6 +6,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # edited: re-check the title when it changes; it becomes the squash commit message
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -54,6 +56,13 @@ jobs:
             .githooks/commit-msg "$RUNNER_TEMP/msg" || { echo "::error::commit $c"; status=1; }
           done
           exit "$status"
+      - name: Check the pull request title (the squash commit message)
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          printf '%s\n' "$TITLE" > "$RUNNER_TEMP/title"
+          .githooks/commit-msg "$RUNNER_TEMP/title"
 
   workflows:
     name: workflows (actionlint, zizmor)
