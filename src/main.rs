@@ -13,7 +13,9 @@ fn run(args: &[String]) -> Result<String, String> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Opengrep's rust.lang.security.args warns that argv[0] can't be trusted; it is skipped
+    // here and no argument is used for a security decision.
+    let args: Vec<String> = std::env::args().skip(1).collect(); // nosemgrep
     match run(&args) {
         Ok(out) => {
             println!("{out}");
