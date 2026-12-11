@@ -26,7 +26,7 @@ secrets:
 workflows:
 	actionlint
 	shellcheck .githooks/*
-	uvx zizmor@1.33.1 .github/workflows
+	uvx zizmor@1.33.1 .
 
 check: fmt-check lint test deny secrets workflows
 
