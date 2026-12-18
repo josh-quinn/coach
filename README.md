@@ -20,7 +20,7 @@ file on your machine.
 
 ## See it
 
-A planner-mode run, then the result (the plan below is real output from a test task; your words and plan will differ):
+A planner-mode run, then the result. This is condensed from real runs on a test task: the plan is real output, the prompts are shortened, and your questions and plan will differ.
 
 ```text
 $ coach plan --mode planner
