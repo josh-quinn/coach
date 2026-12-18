@@ -3,6 +3,42 @@
     "id": "repo-setup",
     "description": "Repository set up per jq-repo-setup: docs, hooks, make check, CI gates, Dependabot, release workflow, setup record",
     "acceptance": "make check && uv run --no-project --with pyyaml python -I ~/.claude/skills/jq-repo-setup/scripts/check-setup.py .",
+    "passes": false
+  },
+  {
+    "id": "capture-add-list",
+    "description": "coach add \"text\" stores a task in one SQLite file; coach list prints it. Config at ~/.config/jq-tools/coach/config.yaml (TOOLS_CONFIG overrides the root) is created with defaults on first run. No AI, no network.",
+    "acceptance": "make check",
     "passes": true
+  },
+  {
+    "id": "done-skip",
+    "description": "coach done <id> [--took MIN] marks a task done and stores actual minutes; coach skip <id> <reason> with reason in frozen|cant-start|distracted|low-energy|no-time|other marks it skipped and stores the reason. Schema user_version 2 migrates v1 databases in place. Kind, neutral wording; no streaks.",
+    "acceptance": "make check",
+    "passes": true
+  },
+  {
+    "id": "plan",
+    "description": "coach plan sends untriaged tasks to the Claude API in one batched call and stores priority, slot (work|after|weekend), estimate_min and 3-7 steps (first step under 2 minutes). JSON output validated before storing. Needs ANTHROPIC_API_KEY; capture keeps working offline; tests use a fake client, never the network.",
+    "acceptance": "make check",
+    "passes": true
+  },
+  {
+    "id": "morning",
+    "description": "coach morning asks sleep, energy, mood (1-5), one line on yesterday and optional FREES yes/no taps, stores them in a checkins table, and prints nothing that shames.",
+    "acceptance": "make check",
+    "passes": true
+  },
+  {
+    "id": "focus-picker",
+    "description": "coach today picks the day's focus tasks (default 3) from recent check-ins, skips and actual-vs-estimate, using a deterministic rule for count and step size; Claude only words the suggestions. A burnout rule lowers the count.",
+    "acceptance": "make check",
+    "passes": true
+  },
+  {
+    "id": "weekly-review",
+    "description": "coach review summarises the week by skip reason and check-in scores against the six executive-function areas and asks one question: what helped?",
+    "acceptance": "make check",
+    "passes": false
   }
 ]

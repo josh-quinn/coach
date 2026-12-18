@@ -8,3 +8,6 @@ becomes "Superseded by NNNN".
 |---|---|---|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
 | [0002](0002-set-up-the-repository-for-a-private-rust-cli.md) | Set up the repository for a private Rust CLI | Accepted |
+| [0003](0003-store-tasks-in-sqlite-and-keep-config-flat.md) | Store tasks in SQLite and keep config flat | Accepted |
+| [0004](0004-call-the-claude-api-from-the-binary-with-ureq.md) | Call the Claude API from the binary with ureq | Accepted |
+| [0005](0005-pick-the-daily-focus-with-a-fixed-rule.md) | Pick the daily focus with a fixed rule | Accepted |
