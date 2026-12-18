@@ -118,7 +118,7 @@
   {
    "view": "v",
    "title": "Saved",
-   "body": "Each plan is saved on its own.",
+   "body": "Default mode saves the batch; planner mode saves each task.",
    "focus": [
     "save"
    ],
