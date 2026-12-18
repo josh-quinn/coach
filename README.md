@@ -90,6 +90,91 @@ coach skip 3 frozen    # a skip is information, not failure
 
 Skip reasons: `frozen`, `cant-start`, `distracted`, `low-energy`, `no-time`, `other`.
 
+<details>
+<summary>Real output from all three flows</summary>
+
+Run with the real binary on a throwaway database and four made-up tasks. The plan step made one real call to Claude. Colour was off. Your plans will differ.
+
+```text
+$ coach add "call the dentist"
+added 1
+
+$ coach add -g home "buy milk"
+added 2
+
+$ coach add -i      # three lines typed: two tasks, then a blank line
+added 3
+added 4
+saved 2 tasks
+
+$ coach list
+2  Fri 18 Dec 22:21  home        buy milk
+4  Fri 18 Dec 22:21  work/projx  write the report
+1  Fri 18 Dec 22:21  -           call the dentist
+3  Fri 18 Dec 22:21  -           send the invoice
+
+$ coach plan --mode default   # one real call to Claude
+1  P2  work  ~20 min  Find the dentist's phone number on your phone.
+2  P3  after  ~30 min  Open your notes app and type "milk".
+3  P1  work  ~30 min  Open the invoice file or your invoicing tool.
+4  P1  work  ~120 min  Open a blank document and name the file.
+planned 4 tasks, about 200 min in all
+
+$ coach show 1
+1  call the dentist
+slot: work
+priority: P2
+estimate: ~20 min
+
+1. Find the dentist's phone number on your phone.
+2. Pick two or three days that could work for a visit.
+3. Check your calendar for those days.
+4. Call the office and ask for the next open time.
+5. Put the appointment in your calendar.
+
+$ coach morning     # answered 4, 3, 4, then Enter to skip the rest
+Sleep last night, 1-5?
+Energy now, 1-5?
+Mood now, 1-5?
+How did yesterday go? (one line, Enter to skip)
+Self-care check, optional. Press Enter to skip any.
+Food?
+Rest?
+Exercise?
+Enjoyment?
+Socialising?
+
+Thanks for checking in.
+Whatever you get done today counts.
+Saved. See your tasks with coach list.
+
+$ coach today
+Today's focus (3)
+
+3  send the invoice
+  first step: Open the invoice file or your invoicing tool.
+  ~30 min
+
+4  write the report
+  first step: Open a blank document and name the file.
+  ~120 min
+
+1  call the dentist
+  first step: Find the dentist's phone number on your phone.
+  ~20 min
+
+$ coach done 1 --took 15
+done 1
+
+$ coach skip 2 frozen
+skipped 2
+
+$ coach list
+4  Fri 18 Dec 22:21  work/projx  write the report
+3  Fri 18 Dec 22:21  -           send the invoice
+```
+</details>
+
 ## Planner mode
 
 An interview instead of a batch. Pick tasks, answer up to 5 short questions each, then edit the plan it proposes: a cue for when to start, tiny first step, realistic time, and what to do if something gets in the way.
