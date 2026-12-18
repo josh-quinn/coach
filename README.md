@@ -1,61 +1,128 @@
 # coach
 
-coach is a command-line tool, in early development. An app will follow.
+**A calm task coach for the terminal, built for brains that find starting hard.**
 
-## Install
+Capture a task in a second. Let Claude break it into steps that begin with something you can do in under two
+minutes. Pick a few tasks for today, and get a gentler plan on low-energy days. Your tasks stay in one SQLite
+file on your machine.
 
-There are no releases yet. Build from source with a Rust toolchain (the version is pinned in
-`rust-toolchain.toml`). From a checkout of this repository:
+> **Status:** early development. coach is a private project with no release and no licence yet; an app will follow.
+> It is a task tool, **not therapy or treatment**, and it makes no claim to treat ADHD or any other condition.
 
-```sh
-make install     # builds a release binary and puts coach in ~/.cargo/bin
-which coach      # should print ~/.cargo/bin/coach (that folder must be on your PATH)
-coach --help     # the full guide
+## Why you might like it
+
+- **Fast capture.** `coach add "call the dentist"` takes about as long as typing it. `coach add -i` takes a whole brain-dump, one task per line.
+- **Small first steps.** `coach plan` turns each task into 3 to 7 steps, and the first is always tiny, such as "open the banking app".
+- **A guided mode.** Planner mode interviews you about a task, one question at a time, then proposes a plan you can edit: a cue for when to start, a first action, a realistic time, and what to do when something gets in the way.
+- **Today, not everything.** `coach today` shows a few tasks (3 by default), each with its first step. After a rough night it shows fewer.
+- **Kind by design.** A skipped task is information, not failure: you say why in one word and coach never scolds.
+- **Private by default.** Check-ins and `today` use no AI and no network. Only `plan` sends anything, and this README says exactly what.
+
+## See it
+
+A planner-mode run, then the result (the plan below is real output from a test task; your words and plan will differ):
+
+```text
+$ coach plan --mode planner
+? Which tasks do you want to work on?
+  [x] 1  write a thank-you note to a neighbour
+  [ ] 2  call the dentist
+  space ticks, Enter confirms, Esc cancels
+
+? What is one small thing you could do in under 2 minutes to start the note?
+> Probably find a card and a pen.
+? What is something that already happens in your day that could be your cue?
+> After dinner, at the kitchen table.
+? How many minutes do you think the whole note will take?
+> About 15 minutes.
+? What is most likely to get in the way?
+> I might get distracted by my phone.
+
+1  P2  after  ~20 min  Find a card and a pen.
+planned 1 task, about 20 min in all
+
+$ coach show 1
+1  write a thank-you note to a neighbour
+slot: after
+priority: P2
+estimate: ~20 min
+
+1. Find a card and a pen.
+2. Write the neighbour's name and one thing you are thankful for.
+3. Add a sentence or two about what it meant to you.
+4. Sign your name and read the note through once.
+5. Put the card in an envelope and write the neighbour's name on it.
+6. Leave the card by the front door so it is ready to deliver.
+
+if-then: If I finish dinner at the kitchen table tomorrow evening, then I find a card and a pen.
+if it goes wrong: If my phone distracts me, then I put it in another room and go back to the card.
 ```
 
-After you change the code, run `make install` again to update the installed copy.
-`make uninstall` removes it. `make install` runs `cargo install --path . --locked --force`.
+## Quick start
 
-Each tagged release is a private GitHub Release with macOS (arm64) and Linux (x86_64)
-binaries and a `SHA256SUMS` file. [RELEASING.md](RELEASING.md) shows how to check a download.
-
-## Use
+You need a Rust toolchain (the version is pinned in `rust-toolchain.toml`) and [Claude Code](https://claude.com/claude-code), logged in once by running `claude`. coach uses your Claude login, so there is no API key and no separate bill.
 
 ```sh
-coach add "buy milk"   # save a task (alias: coach a)
-coach add -i           # add many: one task per line, blank line to finish
-coach add --group work/projx "send invoice"   # file it in a group (work, work/projx, ...)
-coach list             # id, time added, group, text; by group, then oldest
-coach list --group work  # only that group and the groups inside it
-coach move 3 personal  # regroup a task later (none takes it out)
-coach groups           # the groups you have used
-coach completions zsh  # shell completion (bash, zsh, fish): Tab offers group names
-coach done 1 --took 25 # finish task 1; --took (minutes) is optional
-coach skip 2 frozen    # set task 2 aside and say why
-coach plan             # ask Claude to sort new tasks into small steps
-coach show 1           # print task 1's slot, estimate and steps
-coach morning          # a check-in that takes under a minute
-coach today            # today's focus: a few tasks, each with its first step
-coach --help           # the full guide: every command, option, setting and example
-coach skip --help      # help for one command (also: coach help skip)
-coach --version
+git clone git@github.com:josh-quinn/coach.git && cd coach
+make install              # builds a release binary into ~/.cargo/bin
+coach add -i              # type a few tasks, one per line; a blank line ends it
+coach plan                # choose planner mode (p) or default mode (d)
+coach morning             # a check-in that takes under a minute
+coach today               # your few tasks, each with its first step
 ```
 
-Plain `coach` with no arguments prints the same guide.
+Run `make install` again after you update the code, and `make uninstall` to remove it. Tagged releases are private GitHub
+Releases with macOS (arm64) and Linux (x86_64) binaries and a `SHA256SUMS` file; [RELEASING.md](RELEASING.md) shows how to verify one.
 
-Finished and skipped tasks leave `coach list`. coach keeps the minutes and the skip reason
-so later features can notice patterns. A skip is information, not a failure. The reasons are:
+## A typical day
 
-| Reason | Meaning |
+| When | Command | What happens |
+|---|---|---|
+| Any time | `coach add "buy milk"` | Saved. Add `--group work/projx` to file it. |
+| Evening | `coach plan` | Claude splits new tasks into small steps, or planner mode interviews you about the ones you pick. |
+| Morning | `coach morning` | Sleep, energy and mood, 1 to 5. Under a minute. |
+| Morning | `coach today` | A few tasks with first steps. Fewer on a low-energy day. |
+| Done | `coach done 3 --took 25` | Finished. The minutes help `today` learn how long things take you. |
+| Stuck | `coach skip 3 frozen` | Set aside with a reason: `frozen`, `cant-start`, `distracted`, `low-energy`, `no-time` or `other`. |
+
+`coach --help` prints the full guide, and `coach <command> --help` helps with one command. Plain `coach` does the same.
+
+## Your data and privacy
+
+| | Where it goes |
 |---|---|
-| `frozen` | worried it won't be good enough |
-| `cant-start` | not sure how to begin |
-| `distracted` | did other things instead |
-| `low-energy` | not enough energy today |
-| `no-time` | not enough time today |
-| `other` | something else |
+| Tasks, plans, check-ins, skip reasons | One SQLite file on your machine (`db_path` in the config). Never sent anywhere by coach itself. |
+| `coach add`, `list`, `done`, `skip`, `morning`, `today`, `show` | Fully offline. No AI. |
+| `coach plan`, default mode | Task ids and task text go to Anthropic through Claude Code. Nothing else. |
+| `coach plan`, planner mode | The same, plus your answers to the interview questions, resent with each turn. |
+| API key | Only with `backend: api`, read from `ANTHROPIC_API_KEY`, never written to disk or printed. |
 
-A database from an earlier version is upgraded in place the first time coach opens it.
+The `claude` child process starts in an empty temporary folder and sees no `ANTHROPIC_*` environment variable.
+More in [Privacy](#privacy) below. Report security problems as described in [SECURITY.md](SECURITY.md).
+
+## What the research does and does not say
+
+Planner mode borrows ideas that have research behind them, and the limits are written down next to each one.
+
+- **If-then plans** ("If it is 7pm, then I open the bank app") improved goal attainment in a large meta-analysis of the general population (94 tests, d = .65), and helped **children** with ADHD on lab tasks. **No study of if-then plans for adults with ADHD in daily life was found.**
+- **Planning and organising skills** helped in two randomised trials of adults with ADHD (Safren 2010, Solanto 2010). Those tested whole clinician-led therapy programmes, not any one technique, and not software.
+- **Coaching** has small studies, mostly college students with human coaches. coach cannot claim an AI interview works as well.
+- **"Keep the list short"** rests on working memory being limited in ADHD. The number 3 is coach's default, **not** a research threshold, and coach lets you go past it.
+- **Tiny first steps and step-splitting** are a design choice. No ADHD study of first-step size was found.
+
+Every rule the interview follows is tagged with the evidence row behind it, or marked as a design choice, in
+[`src/planner_prompts.rs`](src/planner_prompts.rs), and the sources are in [References](#references) and the
+[evidence table](docs/research/adhd-planner-evidence.md). The author approved the wording; no clinician or researcher has reviewed it.
+
+## What coach is not
+
+- Not therapy, treatment or medical advice, and not proven to help you. It is a tool you can try and drop.
+- Not a cloud service. There is no account, no sync and no analytics.
+- Not finished. The live Anthropic API backend (`backend: api`) has only been tested against a local stub, never the real API. The default `claude` backend has been run for real.
+
+## Guide
+
+The details behind each command.
 
 ### Colour
 
@@ -217,5 +284,4 @@ make hooks   # once per clone: checks commit messages, scans pushes for secrets
 make check   # everything CI runs
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Decisions are recorded in [docs/adr](docs/adr).
-Report security problems as described in [SECURITY.md](SECURITY.md).
+Small, tested, Conventional-Commit changes; see [CONTRIBUTING.md](CONTRIBUTING.md). Decisions are recorded in [docs/adr](docs/adr).
