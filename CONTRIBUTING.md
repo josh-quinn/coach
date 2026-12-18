@@ -6,7 +6,7 @@ Security problems: report them privately as described in [SECURITY.md](SECURITY.
 
 - **Test first.** Add a failing test, then the code. Every bug fix gets a regression test.
 - **Small, single-purpose commits** written as [Conventional Commits](https://www.conventionalcommits.org/)
-  (`feat(cli): ...`, `fix(config): ...`). A `commit-msg` hook and CI enforce this.
+  (`feat(cli): ...`, `fix(config): ...`). The `commit-msg` hook checks every commit you make; CI checks the pull request title, which becomes the one squash commit on `main`.
 - **Decisions** that are hard to reverse get an ADR in [`docs/adr/`](docs/adr) in the same PR.
 - **Dependencies**: justify new crates in the PR; prefer the standard library and
   well-maintained, widely used crates. `Cargo.lock` is committed, `cargo deny` checks
