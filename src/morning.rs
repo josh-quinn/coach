@@ -172,7 +172,7 @@ mod tests {
     }
 
     fn temp_store(name: &str) -> (Store, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("coach-morning-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("coach-morning-{name}-{}", std::process::id())); // nosemgrep: test-only scratch folder, never holds user data
         let _ = std::fs::remove_dir_all(&dir);
         (Store::open(&dir.join("coach.db")).unwrap(), dir)
     }

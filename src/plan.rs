@@ -406,7 +406,7 @@ mod tests {
     }
 
     fn store(name: &str, tasks: usize) -> (Store, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("coach-plan-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("coach-plan-{name}-{}", std::process::id())); // nosemgrep: test-only scratch folder, never holds user data
         let _ = std::fs::remove_dir_all(&dir);
         let store = Store::open(&dir.join("coach.db")).unwrap();
         for i in 0..tasks {

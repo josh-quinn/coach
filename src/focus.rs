@@ -949,7 +949,7 @@ Starting has been hard lately. Today's first steps are the smallest ones; do jus
     }
 
     fn temp_store(name: &str) -> (Store, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("coach-focus-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("coach-focus-{name}-{}", std::process::id())); // nosemgrep: test-only scratch folder, never holds user data
         let _ = std::fs::remove_dir_all(&dir);
         (Store::open(&dir.join("coach.db")).unwrap(), dir)
     }
