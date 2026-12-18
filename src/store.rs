@@ -659,7 +659,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp_db(name: &str) -> (PathBuf, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("coach-store-{name}-{}", std::process::id())); // nosemgrep: test-only scratch folder, never holds user data
+        let dir = std::env::temp_dir().join(format!("coach-store-{name}-{}", std::process::id())); // nosemgrep
         let _ = fs::remove_dir_all(&dir);
         (dir.join("nested/coach.db"), dir)
     }
