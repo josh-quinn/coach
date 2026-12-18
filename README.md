@@ -64,9 +64,9 @@ coach add -g work/invoices "send invoice"
 
 ### 2. Plan
 
-Claude splits each task into 3 to 7 steps. The first is tiny, like "open the banking app".
+Claude splits each task into 3 to 7 steps. The first is tiny, like "open the banking app". Choose default mode (one batched request) or planner mode (an interview).
 
-[![Plan: collect tasks, ask Claude, validate, save](docs/flows/flow-plan.gif)](docs/flows/flow-plan.webm)
+[![Plan: choose a mode, then a batched request or an interview, validate, save](docs/flows/flow-plan.gif)](docs/flows/flow-plan.webm)
 
 ```sh
 coach plan             # default mode, or planner mode (an interview)

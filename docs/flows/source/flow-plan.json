@@ -1,0 +1,213 @@
+{
+ "schema_version": 2,
+ "diagram_type": "workflow",
+ "meta": {
+  "title": "Plan into small steps",
+  "output": "flow-plan.html",
+  "quality_profile": "showcase"
+ },
+ "lanes": [
+  {
+   "id": "you",
+   "label": "You"
+  },
+  {
+   "id": "coach",
+   "label": "coach"
+  },
+  {
+   "id": "claude",
+   "label": "Claude"
+  },
+  {
+   "id": "store",
+   "label": "SQLite"
+  }
+ ],
+ "mainPath": [
+  "run",
+  "mode",
+  "pick",
+  "talk",
+  "edit",
+  "check",
+  "save",
+  "show"
+ ],
+ "nodes": [
+  {
+   "id": "run",
+   "lane": "you",
+   "col": 0,
+   "type": "frontend",
+   "label": "coach plan",
+   "sublabel": "optional --group work",
+   "width": 150
+  },
+  {
+   "id": "mode",
+   "lane": "coach",
+   "col": 1,
+   "type": "backend",
+   "label": "Planner or default?",
+   "sublabel": "p or d, or --mode",
+   "width": 150
+  },
+  {
+   "id": "batch",
+   "lane": "coach",
+   "col": 2,
+   "type": "backend",
+   "label": "Collect new tasks",
+   "sublabel": "oldest first, max 25",
+   "width": 150
+  },
+  {
+   "id": "ask",
+   "lane": "claude",
+   "col": 2,
+   "type": "cloud",
+   "label": "Sort into steps",
+   "sublabel": "one request, all tasks",
+   "width": 150
+  },
+  {
+   "id": "pick",
+   "lane": "you",
+   "col": 2,
+   "type": "frontend",
+   "label": "Pick tasks",
+   "sublabel": "space ticks, warns above 3",
+   "width": 150
+  },
+  {
+   "id": "talk",
+   "lane": "claude",
+   "col": 3,
+   "type": "cloud",
+   "label": "Interview",
+   "sublabel": "up to 5 questions a task",
+   "width": 150
+  },
+  {
+   "id": "edit",
+   "lane": "you",
+   "col": 4,
+   "type": "frontend",
+   "label": "Review and edit",
+   "sublabel": "cue, steps, estimate",
+   "width": 150
+  },
+  {
+   "id": "check",
+   "lane": "coach",
+   "col": 4,
+   "type": "security",
+   "label": "Validate",
+   "sublabel": "every field checked",
+   "width": 150
+  },
+  {
+   "id": "retry",
+   "lane": "coach",
+   "col": 5,
+   "type": "external",
+   "label": "Nothing changed",
+   "sublabel": "run coach plan again",
+   "width": 150
+  },
+  {
+   "id": "save",
+   "lane": "store",
+   "col": 5,
+   "type": "database",
+   "label": "Save plan",
+   "sublabel": "one task at a time",
+   "width": 150
+  },
+  {
+   "id": "show",
+   "lane": "you",
+   "col": 5,
+   "type": "frontend",
+   "label": "coach show 1",
+   "sublabel": "steps, if-then cue",
+   "width": 150
+  }
+ ],
+ "edges": [
+  {
+   "id": "e1",
+   "from": "run",
+   "to": "mode",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e2",
+   "from": "mode",
+   "to": "batch",
+   "variant": "emphasis",
+   "label": "default"
+  },
+  {
+   "id": "e3",
+   "from": "batch",
+   "to": "ask",
+   "variant": "emphasis",
+   "label": "one request"
+  },
+  {
+   "id": "e4",
+   "from": "mode",
+   "to": "pick",
+   "variant": "emphasis",
+   "label": "planner"
+  },
+  {
+   "id": "e5",
+   "from": "pick",
+   "to": "talk",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e6",
+   "from": "talk",
+   "to": "edit",
+   "variant": "emphasis",
+   "label": "proposal"
+  },
+  {
+   "id": "e7",
+   "from": "ask",
+   "to": "check",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e8",
+   "from": "edit",
+   "to": "check",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e9",
+   "from": "check",
+   "to": "save",
+   "variant": "emphasis",
+   "label": "passes"
+  },
+  {
+   "id": "e10",
+   "from": "check",
+   "to": "retry",
+   "label": "fails",
+   "variant": "security",
+   "role": "error"
+  },
+  {
+   "id": "e11",
+   "from": "save",
+   "to": "show",
+   "variant": "emphasis"
+  }
+ ]
+}
