@@ -22,9 +22,9 @@ Pick a few for today. Your data stays in one file on your machine.
 
 <br>
 
-<a href="docs/coach-cli-architecture.webm"><img src="docs/coach-cli-architecture-light.svg" alt="coach architecture: the CLI, the SQLite store, the focus picker, and the two Claude backends" width="860"></a>
+<a href="docs/coach-cli-architecture.webm"><img src="docs/coach-cli-architecture.gif" alt="coach architecture: the CLI, the SQLite store, the focus picker, and the two Claude backends" width="860"></a>
 
-<sub>How coach is put together (planner mode adds an interview step on top of `plan`). <a href="docs/coach-cli-architecture.webm">Watch it animate (WebM)</a>.</sub>
+<sub>How coach is put together (planner mode adds an interview step on top of `plan`). <a href="docs/coach-cli-architecture.webm">Full-size video (WebM)</a>.</sub>
 
 </div>
 
@@ -48,9 +48,9 @@ Three short loops. Click a picture to watch the walkthrough (WebM).
 
 <table>
 <tr>
-<td align="center" width="33%"><a href="docs/flows/flow-capture.webm"><img src="docs/flows/flow-capture.webp" alt="Capture flow: add a task, save it, list it"></a><br><b>1. Capture</b><br><sub><code>coach add</code>, <code>add -i</code>, <code>list</code></sub></td>
-<td align="center" width="33%"><a href="docs/flows/flow-plan.webm"><img src="docs/flows/flow-plan.webp" alt="Plan flow: collect tasks, ask Claude, validate, save"></a><br><b>2. Plan</b><br><sub><code>coach plan</code>, then <code>show</code></sub></td>
-<td align="center" width="33%"><a href="docs/flows/flow-daily.webm"><img src="docs/flows/flow-daily.webp" alt="Daily flow: morning check-in, today, then done or skip"></a><br><b>3. Daily</b><br><sub><code>morning</code>, <code>today</code>, <code>done</code> / <code>skip</code></sub></td>
+<td align="center" width="33%"><a href="docs/flows/flow-capture.webm"><img src="docs/flows/flow-capture.gif" alt="Capture flow: add a task, save it, list it"></a><br><b>1. Capture</b><br><sub><code>coach add</code>, <code>add -i</code>, <code>list</code></sub></td>
+<td align="center" width="33%"><a href="docs/flows/flow-plan.webm"><img src="docs/flows/flow-plan.gif" alt="Plan flow: collect tasks, ask Claude, validate, save"></a><br><b>2. Plan</b><br><sub><code>coach plan</code>, then <code>show</code></sub></td>
+<td align="center" width="33%"><a href="docs/flows/flow-daily.webm"><img src="docs/flows/flow-daily.gif" alt="Daily flow: morning check-in, today, then done or skip"></a><br><b>3. Daily</b><br><sub><code>morning</code>, <code>today</code>, <code>done</code> / <code>skip</code></sub></td>
 </tr>
 </table>
 
