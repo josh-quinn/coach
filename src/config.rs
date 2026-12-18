@@ -6,6 +6,7 @@ const DEFAULT_DB_PATH: &str = "~/development/coach/coach.db";
 const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 const DEFAULT_EFFORT: &str = "medium";
 const DEFAULT_API_URL: &str = "https://api.anthropic.com";
+const DEFAULT_CLAUDE_COMMAND: &str = "claude";
 const DEFAULT_UTC_OFFSET_MINUTES: i32 = 0;
 const DEFAULT_FOCUS_COUNT: usize = 3;
 
@@ -15,6 +16,8 @@ pub struct Config {
     pub model: String,
     pub effort: String,
     pub api_url: String,
+    pub claude_command: String,
+    backend: Option<String>,
     utc_offset_minutes: Option<String>,
     focus_count: Option<String>,
 }
@@ -26,7 +29,23 @@ pub struct FocusSettings {
     pub focus_count: usize,
 }
 
+/// Where `plan` sends tasks to be planned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    Claude,
+    Api,
+}
+
 impl Config {
+    /// Checks `backend` (`claude` or `api`, default `claude`).
+    pub fn backend(&self) -> Result<Backend, String> {
+        match self.backend.as_deref() {
+            None | Some("claude") => Ok(Backend::Claude),
+            Some("api") => Ok(Backend::Api),
+            Some(other) => Err(format!("backend must be claude or api, not {other:?}")),
+        }
+    }
+
     /// Checks `utc_offset_minutes` (-720 to 840) and `focus_count` (1 to 5).
     pub fn focus_settings(&self) -> Result<FocusSettings, String> {
         Ok(FocusSettings {
@@ -100,6 +119,8 @@ fn default_file() -> String {
          model: {DEFAULT_MODEL}\n\
          effort: {DEFAULT_EFFORT}\n\
          api_url: {DEFAULT_API_URL}\n\
+         backend: claude\n\
+         claude_command: {DEFAULT_CLAUDE_COMMAND}\n\
          utc_offset_minutes: {DEFAULT_UTC_OFFSET_MINUTES}\n\
          focus_count: {DEFAULT_FOCUS_COUNT}\n"
     )
@@ -117,6 +138,8 @@ fn parse(text: &str, home: &Path) -> Result<Config, String> {
     let mut model = DEFAULT_MODEL.to_string();
     let mut effort = DEFAULT_EFFORT.to_string();
     let mut api_url = DEFAULT_API_URL.to_string();
+    let mut claude_command = DEFAULT_CLAUDE_COMMAND.to_string();
+    let mut backend = None;
     let mut utc_offset_minutes = None;
     let mut focus_count = None;
     for (n, line) in text.lines().enumerate() {
@@ -133,6 +156,10 @@ fn parse(text: &str, home: &Path) -> Result<Config, String> {
                 utc_offset_minutes = Some(unquote(value.trim()).to_string());
                 continue;
             }
+            "backend" => {
+                backend = Some(unquote(value.trim()).to_string());
+                continue;
+            }
             "focus_count" => {
                 focus_count = Some(unquote(value.trim()).to_string());
                 continue;
@@ -144,6 +171,7 @@ fn parse(text: &str, home: &Path) -> Result<Config, String> {
             "model" => &mut model,
             "effort" => &mut effort,
             "api_url" => &mut api_url,
+            "claude_command" => &mut claude_command,
             _ => continue,
         };
         let value = unquote(value.trim());
@@ -157,6 +185,8 @@ fn parse(text: &str, home: &Path) -> Result<Config, String> {
         model,
         effort,
         api_url,
+        claude_command,
+        backend,
         utc_offset_minutes,
         focus_count,
     })
@@ -341,5 +371,48 @@ mod tests {
         let text = default_file();
         assert!(text.contains("utc_offset_minutes: 0") && text.contains("focus_count: 3"));
         assert_eq!(settings(&text), settings(""));
+    }
+
+    fn backend(text: &str) -> Result<Backend, String> {
+        parse(text, Path::new("/h")).unwrap().backend()
+    }
+
+    #[test]
+    fn backend_defaults_to_claude_and_reads_both_values() {
+        assert_eq!(backend(""), Ok(Backend::Claude));
+        assert_eq!(backend("backend: claude\n"), Ok(Backend::Claude));
+        assert_eq!(backend("backend: api\n"), Ok(Backend::Api));
+        assert_eq!(backend("backend: \"api\"\n"), Ok(Backend::Api));
+    }
+
+    #[test]
+    fn a_bad_backend_is_an_error_naming_the_key_and_the_choices() {
+        for text in ["backend: cli\n", "backend:\n", "backend: API\n"] {
+            let err = backend(text).unwrap_err();
+            assert!(
+                err.contains("backend") && err.contains("claude") && err.contains("api"),
+                "{text:?}: {err}"
+            );
+        }
+        assert!(parse("backend: nope\n", Path::new("/h")).is_ok());
+    }
+
+    #[test]
+    fn claude_command_defaults_to_claude_and_is_read_when_present() {
+        assert_eq!(parse("", Path::new("/h")).unwrap().claude_command, "claude");
+        let cfg = parse("claude_command: /opt/bin/claude\n", Path::new("/h")).unwrap();
+        assert_eq!(cfg.claude_command, "/opt/bin/claude");
+        assert!(parse("claude_command:\n", Path::new("/h")).is_err());
+    }
+
+    #[test]
+    fn the_default_file_lists_the_backend_keys_and_parses_to_the_defaults() {
+        let text = default_file();
+        assert!(text.contains("backend: claude") && text.contains("claude_command: claude"));
+        assert_eq!(backend(&text), Ok(Backend::Claude));
+        assert_eq!(
+            parse(&text, Path::new("/h")).unwrap().claude_command,
+            "claude"
+        );
     }
 }

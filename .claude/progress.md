@@ -27,6 +27,10 @@ still to come from the owner.
   0 in winter, 60 in summer). Focus count is config `focus_count` (default 3). Focus-picker wording uses a
   fixed table now; Claude-worded suggestions are not built (deviation from the feature text, flagged to owner).
 
+- 2026-12-11: Owner has no API key and wants to use their Claude login. `plan` gets a second backend that runs
+  the `claude` CLI headless (`claude -p`), which uses the login. Config `backend: claude|api`, default `claude`.
+  The API backend stays as an option (ADR 0004 stands; new ADR 0006 adds the CLI backend).
+
 ## Open questions
 
 - What does coach do? (README one-liner and Cargo.toml description.) Draft from the brief:
@@ -245,3 +249,10 @@ scores, and ask one question: what helped?
   Deviation: Claude-worded suggestions NOT built (fixed text table). Gotchas: burnout fires after 3 low-energy
   days even with 0 skips and 0 completions; header count shows tasks listed, not rule count; one offset-60 unit
   test can flake across a UTC midnight. Next: weekly-review (`coach review`), then a week of real use.
+- 2026-12-11 plan-claude-cli: `plan` now defaults to `backend: claude` (runs `claude -p` headless under the owner's
+  login, empty temp cwd, API env vars removed, 120 s timeout); `backend: api` keeps the key path. ADR 0006.
+  148 unit + 48 integration tests; make check exit 0 on main. One real smoke run with dummy tasks worked
+  (8 s, exit 0, structured_output read from the envelope). `--bare` does not work with the login (not used).
+  Gotchas: login failure arrives as exit 0 + is_error true (handled); hidden env var
+  COACH_INTERNAL_CLAUDE_TIMEOUT_MS is test-only; timeout kills only the direct child.
+  Next: owner runs `coach plan` on real tasks; then weekly-review after about a week of use.
