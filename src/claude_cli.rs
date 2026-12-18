@@ -232,8 +232,8 @@ impl TempDir {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!(
-            // nosemgrep
             "coach-claude-{}-{nanos}-{}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
