@@ -18,6 +18,8 @@ allow = [
   "ISC",
   "Unicode-3.0",
   "Zlib",
+  # webpki-roots (the CA bundle ureq uses for TLS) ships Mozilla's root list under this licence.
+  "CDLA-Permissive-2.0",
 ]
 confidence-threshold = 0.9
 # The list is policy, not inventory: no warning for allowed licences no crate uses yet.

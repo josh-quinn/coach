@@ -15,20 +15,233 @@ still to come from the owner.
 - 2026-12-11: Opengrep kept at v1.33.1 (template-verified); v2.x renamed its assets, so
   upgrading needs a checked change to sast.yml.
 
+- 2026-12-11: Build our own lean MVP (see Research). Storage is SQLite via rusqlite (bundled);
+  config is a hand-parsed flat `key: value` file at ~/.config/jq-tools/coach/config.yaml;
+  details in docs/adr/0003.
+
+- 2026-12-11: AI model for `plan`/`morning` is claude-sonnet-5-5 at medium effort (owner's call, not
+  Haiku). Both are config settings (`model`, `effort`). Cost estimate rises to roughly 3-6 USD a month
+  (unmeasured; check current pricing). Peak-hours setting dropped (owner: don't worry about it).
+
+- 2026-12-11: "Today" = the UTC day shifted by config `utc_offset_minutes` (default 0; owner is in Ireland:
+  0 in winter, 60 in summer). Focus count is config `focus_count` (default 3). Focus-picker wording uses a
+  fixed table now; Claude-worded suggestions are not built (deviation from the feature text, flagged to owner).
+
 ## Open questions
 
-- What does coach do? (README one-liner and Cargo.toml description.)
+- What does coach do? (README one-liner and Cargo.toml description.) Draft from the brief:
+  "An ADHD-friendly task capture and daily-focus coach for the terminal."
 - Which licence, if any? (No LICENSE until the owner names one.)
+- Decided (2026-12-11): use / extend / build? See "Research" below. Recommendation:
+  build a lean MVP. RESOLVED 2026-12-11: owner chose to build.
+
+## Research: does this already exist? (2026-12-11)
+
+The brief: fast CLI capture; AI sorts into work-day / after-work / weekend; ADHD-sized steps;
+morning check-in with pattern spotting; feedback tunes task count and size; picks today's focus.
+
+Method: web searches plus a `gh api` check of stars, licence and last push. Feature claims for
+the third-party listings come from READMEs and directory pages, not from running the tools.
+Treat "covers" as claimed, not tested.
+
+### Closest candidates
+
+| Tool | Covers | Missing | Local? |
+|---|---|---|---|
+| [ran2207/adhd-planner-ai](https://github.com/ran2207/adhd-planner-ai) (MIT, TS, 13 stars, last push 2026-02) | AI chunking of tasks, proactive check-ins, time-blind scheduling, dopamine-aware framing | No CLI/TUI; no pattern analysis or feedback loop that resizes tasks (not claimed); Apple Reminders sync; tiny, one-person project | Code local; AI calls go to the Claude API |
+| [matkatmusic/adhd](https://github.com/matkatmusic/adhd) (GPL-3.0, 0 stars, 2026-04) Claude plugin | Slash commands: break down, prioritise, time-block, evening shutdown, `/momentum`, `/reset` | No terminal capture outside Claude; no stored history, so no pattern spotting; GPL | Runs in Claude Code; data stays local |
+| [lauriliivamagi/task](https://github.com/lauriliivamagi/task) (MIT, TS, 6 stars, 2026-11) | Real CLI + TUI + JSON HTTP API | Not ADHD-specific; no AI, slots, steps, check-in | Yes |
+| [Taskwarrior](https://github.com/GothenburgBitFactory/taskwarrior) (MIT, C++, 6.2k stars, active) | Mature fast capture, tags, priorities, scripting, hooks | No AI, steps, check-in; wants hand-tuned config | Yes |
+| [Super Productivity](https://github.com/super-productivity/super-productivity) (MIT, 24.5k stars, active) | Polished, ADHD-aware timeboxing, local REST API, MCP server | GUI/Electron, not terminal; no check-in/pattern loop | Yes (local-first) |
+
+Also seen, not verified or not a fit: Altair (getaltair/altair, ADHD-focused Flutter+FastAPI+Postgres;
+the repo path I tried returned 404, so unconfirmed), FocusBuddy (browser, offline chunker),
+Goblin.tools Magic ToDo (the model for "spiciness" step sizing; hosted web app, not open source
+as far as I could find), Tiimo (commercial app), ADHD-Checkin skill (local Markdown, 10-minute
+check-ins; found on a directory page only).
+
+### Finding
+
+No tool combines all five of: terminal capture, slot sorting, ADHD-sized steps, check-in with
+pattern analysis, and a feedback loop that resizes the day. Check-in + chunking exist in
+fragments (Claude skills, adhd-planner-ai). Terminal capture exists separately (Taskwarrior,
+task). The feedback loop (check-in answers change task count and size) is the missing piece in
+everything I found. That loop is the point of the project.
+
+### Options
+
+1. Use existing: Taskwarrior for capture plus a Claude skill (matkatmusic) for breakdown.
+   Cheap, works today, but no stored check-ins, so no patterns and no auto-adjusting.
+2. Extend: Taskwarrior (or `task`) as the store, add AI layer on top. Pays for a second
+   data model (UDAs) and a C++/TS dependency; check-in data still needs its own store.
+3. **Build a lean MVP (recommended).** The core value is the loop, which nothing provides.
+   The storage and capture parts are small. The repo already exists as a Rust CLI skeleton.
+
+### Recommended MVP (about a week of evenings)
+
+**In scope**
+- `coach add "text"` (alias `coach a`): writes one row, returns in under 100 ms, no AI, no network.
+  Optional `--when work|after|weekend`.
+- `coach plan`: sends untriaged tasks to Claude once; gets back priority, slot, and 3-7 steps
+  (each under about 10 minutes, first step under 2 minutes). Stored, so it is not recomputed.
+- `coach morning`: asks 3 questions (energy 1-5, mood 1-5, how yesterday went, plus free text);
+  stores the answers; reads the last 14 days; picks today's focus (default 3 tasks) and prints
+  only those, with first steps.
+- `coach done <id>` / `coach skip <id> [reason]`: completion and skips are the behaviour data.
+- `coach today`: reprint today's focus.
+- The loop: a plain rule decides the next day's task count and step size from recent energy and
+  completion rate; Claude only writes the wording of its suggestions. Rules are deterministic,
+  so they are testable and explainable.
+
+**Left out (until used daily)**
+TUI, mobile/app, sync, calendar integration, reminders and notifications, recurring tasks,
+projects/tags, multi-user, local model support, weekly pattern report (a simple version of
+patterns, e.g. "you skip evening tasks after bad-sleep days", can come in week 2).
+
+**Stack**
+Rust (already the repo's language). `rusqlite` (bundled) for storage; `clap` already present
+or std parsing; `ureq` + `serde_json` for the Claude API. Each new crate needs a reason and
+`cargo deny check` per AGENTS.md. No async runtime.
+
+**Where data lives**
+- User data (tasks, check-ins): one SQLite file. Default `~/development/coach/coach.db`, path set in
+  config. Not config, so not under jq-tools.
+- Config (hand-edited): `~/.config/jq-tools/coach/config.yaml`, created with defaults on first
+  run; `TOOLS_CONFIG` env var overrides the root so tests never touch it (per global rule).
+  Holds: db path, model name, tasks-per-day default, step-size default, slot hours.
+- API key: environment variable `ANTHROPIC_API_KEY` only; never written to config or the db.
+- Privacy: task text and check-in answers go to Anthropic when AI runs. Capture and `today`
+  stay offline. Flag this in the README. Do not send names or emails.
+
+**How the AI runs: API calls from the binary, not a skill**
+- Skill-only is free on a subscription but can't be called from a 100 ms capture, can't run
+  unattended, and gives no structured storage; the binary needs the API for `plan` and `morning`.
+- Calls are batched: one `plan` call per batch of new tasks and one `morning` call per day.
+  Output is a JSON schema, validated before it is stored. A failed call leaves tasks untouched
+  and capture keeps working offline.
+- Optional later (not MVP): a thin Claude Code skill that shells out to `coach` so you can
+  say "do my morning check-in" from a session. Add it only if wanted.
+- Model: a small, cheap model for plan and morning (Haiku-class). Name lives in config, so
+  you can change it without a release.
+
+**Rough monthly cost (estimate, not measured)**
+About 5-15 new tasks per day, one `plan` call per day (about 2k input + 1.5k output tokens)
+and one `morning` call (about 4k input + 1k output): roughly 8k tokens in and 3k out per day.
+On a Haiku-class model that is about 0.50-1.00 USD per month. Even on a mid-tier model, about
+3-6 USD. Check current pricing before relying on this. Rust itself, SQLite and hosting cost 0.
+
+**Build order (one feature per session, each shippable)**
+1. `add` + `list` + SQLite + config (daily-usable, no AI)
+2. `done` / `skip`
+3. `plan` (Claude call, JSON in/out, stored)
+4. `morning` check-in + storage
+5. Focus picker + feedback rule
+6. `today` polish; then 1 week of real use before adding anything
+
+**Risks**
+- The feedback rule is the hardest to get right; start crude (3 rules) and tune from your data.
+- Third-party tool details above are unverified by running them; if you want certainty before
+  deciding, a 30-minute trial of matkatmusic/adhd and Taskwarrior would settle option 1.
+- Rust CLI plus API client has more setup than a script; a Python prototype would be faster
+  to first use, but this repo is already Rust, so I assumed Rust. Say if you prefer otherwise.
+
+## Design inputs: UMAAP guidebook (2026-12-11)
+
+Source: "UMAAP Full Guidebook" (UCD, 47 pages; the owner's own copy, kept outside the repo).
+It is a skills course, not a product spec, so these are design principles, not features.
+coach is a task tool, not therapy or treatment; it says so in the README.
+
+**Tone and behaviour (applies to every command)**
+- Attuned self-manager: warm and moderate demands. Never a "drill sergeant" (no streak
+  counters, no overdue shaming, no red lists) and never "anything goes" (still pick a small
+  focus list). A skip is data, not failure. Wording is neutral and kind.
+- Top 3 a day is the guide's own tactic ("everything else is a bonus"). Keep 3 as the default
+  focus count; the loop can lower it, rarely raise it.
+- TNT, "the next, smallest possible action" (the guide's example: open the banking app). Every
+  task's first step is that small. Steps are not a full plan.
+- Time optimism is real: people misjudge duration. Ask the AI for estimates, store the owner's
+  actual minutes at `done` (`--took 25`), and correct future estimates by the observed ratio.
+- Focus helpers: 10-minute chunks, body doubling, movement breaks, changing place. Suggest
+  these as the "how to work on it" advice; do not build timers yet.
+- Impulsivity: "wait a week" rule. New ideas go to an inbox and are not scheduled the same
+  day. `plan` only slots tasks that have waited for the next planning run.
+- Memory is out-of-sight-out-of-mind: `today` must be easy to see (shell prompt or `coach` with
+  no args later); checklists for multi-step tasks (already the steps).
+
+**Morning check-in (keep under 60 seconds)**
+- Sleep quality 1-5 and energy 1-5 (80% of adults with ADHD report sleep problems; many are
+  evening chronotypes, so a slow morning is not a failure and "work-day slot" may not match
+  the owner's peak hours; ask when energy peaks and store it in config).
+- Mood 1-5. One free-text line on how yesterday went.
+- FREES nudge, optional, 5 yes/no taps: Food, Rest, Exercise, Enjoyment, Socialisation.
+  Enjoyment and rest are not "earned": the plan may include one such item a day.
+- Burnout watch (reduced interoception, so the tool notices instead): several days of low
+  energy plus rising skips plus no enjoyment/social items. Response is a lighter day and a
+  kind note, never more tasks.
+
+**Skip reasons (the pattern data)**
+`coach skip <id>` asks for one of: `frozen` (perfectionism, worried it won't be good enough),
+`cant-start` (don't know how to begin), `distracted` (did other tasks instead), `low-energy`,
+`no-time`, `other`. The guide names three procrastination types (perfectionism freeze,
+avoidance, productive procrastination); the reasons map to them. Suggested responses:
+- `frozen`: define "good enough", time-box it to 10 minutes.
+- `cant-start`: shrink the first step further or ask what is unclear.
+- `distracted`: keep it as one 10-minute chunk, pair with body doubling.
+- `low-energy`: move to a lighter day, check sleep and FREES.
+
+**Values (optional, light)**
+Up to 3 values in config. A task may carry one (`--value growth`) so the plan can say why it
+matters (interest-based motivation, "toward moves"). Not required, never nagging.
+
+**Weekly review ("watering the seeds")**
+Week 2 feature: once a week, show a small summary against the six executive-function areas
+(organising, focus, impulsivity, emotions, memory, energy) using skip reasons and check-in
+scores, and ask one question: what helped?
+
+**Schema and build-order impact**
+- `tasks`: add `estimate_min`, `actual_min`, `value`, `skip_reason` (nullable). Needs
+  `user_version` 2 (ADR 0003 allows versioned migrations).
+- `checkins` table: date, sleep, energy, mood, free text, FREES bits.
+- Revised order: 2 `done --took` and `skip <reason>`; 3 `plan` (estimate, steps, slot);
+  4 `morning` (check-in); 5 focus picker + feedback rule; 6 weekly review.
+- Keep out of MVP: timers, values nagging, burnout alerts beyond the simple rule,
+  mindfulness content, anything clinical.
 
 ## Log
 
 - 2026-12-11 repo-setup: skeleton CLI (`--version`, `--help`), governance docs, ADRs, hooks,
   Makefile, CI (ci, security, sast, release), Dependabot, cargo-deny policy.
   Next: first feature once the owner describes coach.
-- 2026-12-11 repo-setup (done): repo created private at josh-quinn/coach; settings applied
-  (squash-only merges, Dependabot alerts + security fixes, read-only GITHUB_TOKEN, ruleset
-  "protect main": PR + 7 required checks, 0 approvals, no force-push/deletion).
-  Gotchas: opengrep v1.33.1 has no `--metrics` flag (skill template bug); zizmor must scan
-  the repo root, not only .github/workflows, or it misses dependabot.yml findings; opengrep's
-  rust `args` audit rule flags every std::env::args() call (suppressed on one line with reason).
-  Next: owner describes coach (README one-liner), then the first real feature.
+- 2026-12-11 research: compared 5 existing tools; none has the check-in -> resize loop.
+  Recommended a lean Rust MVP (see Research). No code written. Gotcha: tool claims are from
+  READMEs/directories, not tested. Next: owner picks use / extend / build.
+- 2026-12-11 capture-add-list: `coach add`/`coach a`, `coach list`, config + SQLite store,
+  ADR 0003, 19 tests. Verified: make check exit 0 on main; add takes about 5 ms (debug build).
+  Gotchas: worker made 4 commits (config, store, cli, readme), not 1, per AGENTS.md small-commit
+  rule. Slot::as_str was dropped (dead code); re-add with `--when`. Next: `done`/`skip` (build order step 2).
+- 2026-12-11 design: read UMAAP guidebook; recorded design inputs (tone, check-in, skip reasons,
+  estimate-vs-actual, schema v2). No code. Next: `done --took` and `skip <reason>` with the new schema.
+- 2026-12-11 done-skip: `done <id> [--took MIN]`, `skip <id> <reason>` (6 typed reasons), schema v2
+  with in-place migration (tested from a real v1 DB). 26 unit + 11 integration tests; make check exit 0
+  on main. Gotchas: the worker did not run tests red-first; first commit carried a temporary
+  `#![expect(dead_code)]` (removed in the next). ADR 0003 still says user_version "now 1".
+  Next: `plan` (Claude API; needs estimate_min, value columns, ANTHROPIC_API_KEY, fake client in tests).
+- 2026-12-11 plan: `coach plan` (one batched Claude call, claude-sonnet-5-5, effort medium via
+  output_config.effort, JSON-schema output, full validation, one transaction) and `coach show <id>`.
+  Schema v3 (priority, estimate_min, planned_at, steps table). ureq + serde_json added; ADR 0004.
+  58 unit + 20 integration tests; make check exit 0 on main. NOT TESTED against the live API (stub only).
+  Gotchas: ureq rustls pulls aws-lc-sys (C build; untested on Linux CI); CDLA licence added to
+  deny.toml; 60 s timeout vs 16000 max_tokens may be tight for 25 tasks; no server-side `fallbacks`
+  (claude-api skill suggests it for sonnet-5-5; owner to decide). ADR 0003 still says user_version "now 1".
+  Next: owner runs `coach plan` once with a real key; then `morning` (checkins table).
+- 2026-12-11 morning: `coach morning` (sleep, energy, mood 1-5; optional note; optional FREES y/n),
+  stored in `checkins` (schema v4); kind reply from a small unit-tested table; no AI, no network.
+  81 unit + 26 integration tests; make check exit 0 on main. Gotchas: `latest_checkin`/`Checkin` carry a
+  temporary `expect(dead_code)`; remove when focus-picker lands. No per-day dedupe (see Open questions).
+  Prompts end in a newline (answers on the next line). Next: focus-picker (`coach today`).
+- 2026-12-11 focus-picker: `coach today` (pure `pick`, deterministic rule: slot by weekday, priority, count 3/2/1 by
+  check-in and burnout rule, time calibration, one skip-hint line). Schema v5 (`closed_at`); config
+  `utc_offset_minutes`, `focus_count`; ADR 0005. 125 unit + 38 integration tests; make check exit 0 on main.
+  Deviation: Claude-worded suggestions NOT built (fixed text table). Gotchas: burnout fires after 3 low-energy
+  days even with 0 skips and 0 completions; header count shows tasks listed, not rule count; one offset-60 unit
+  test can flake across a UTC midnight. Next: weekly-review (`coach review`), then a week of real use.
