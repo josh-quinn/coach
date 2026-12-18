@@ -42,20 +42,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: Check every commit message in the pull request
-        # Skipped jobs count as passing required checks, so pushes to main pass.
-        if: github.event_name == 'pull_request'
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          status=0
-          for c in $(git rev-list --no-merges "$BASE..$HEAD"); do
-            git log -1 --format=%B "$c" > "$RUNNER_TEMP/msg"
-            .githooks/commit-msg "$RUNNER_TEMP/msg" || { echo "::error::commit $c"; status=1; }
-          done
-          exit "$status"
+      # Only the title lands on main: this repository allows squash merges only. Commits inside the
+      # pull request may be bot-written ("Potential fix for ..."); the local commit-msg hook still checks yours.
       - name: Check the pull request title (the squash commit message)
         if: github.event_name == 'pull_request'
         env:
