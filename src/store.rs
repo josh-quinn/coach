@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 const SCHEMA: &str = "
 CREATE TABLE tasks (
@@ -19,7 +19,8 @@ CREATE TABLE tasks (
     priority     INTEGER CHECK (priority IS NULL OR priority BETWEEN 1 AND 3),
     estimate_min INTEGER CHECK (estimate_min IS NULL OR estimate_min BETWEEN 1 AND 480),
     planned_at   INTEGER,
-    closed_at    INTEGER
+    closed_at    INTEGER,
+    grp          TEXT
 );
 CREATE TABLE steps (
     task_id  INTEGER NOT NULL REFERENCES tasks(id),
@@ -80,6 +81,29 @@ const MIGRATE_V4_TO_V5: &str = "
 ALTER TABLE tasks ADD COLUMN closed_at INTEGER;
 ";
 
+const MIGRATE_V5_TO_V6: &str = "
+ALTER TABLE tasks ADD COLUMN grp TEXT;
+";
+/// Turns what the owner typed into a group path such as `work/projx`: lower case, `/` between
+/// levels, no spaces. `none` is not a path; callers handle it before they get here.
+pub fn normalize_group(raw: &str) -> Result<String, String> {
+    let path = raw.trim().trim_matches('/').to_lowercase();
+    let bad = |why: &str| format!("bad group {raw:?}: {why}\nexample: work/projx");
+    if path.is_empty() {
+        return Err(bad("it is empty"));
+    }
+    for part in path.split('/') {
+        if part.is_empty() {
+            return Err(bad("it has an empty level"));
+        }
+        if part.chars().any(|c| c.is_whitespace() || c == '@') {
+            return Err(bad("levels cannot contain spaces or @"));
+        }
+    }
+    Ok(path)
+}
+/// SQL that keeps a task when it is in group `?1` or anywhere under it, or when `?1` is null.
+const IN_GROUP: &str = "(?1 IS NULL OR grp = ?1 OR substr(grp, 1, length(?1) + 1) = ?1 || '/')";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Open,
@@ -117,6 +141,7 @@ pub struct Task {
     pub priority: Option<i64>,
     pub estimate_min: Option<i64>,
     pub planned_at: Option<i64>,
+    pub group: Option<String>,
 }
 
 /// A whole-number rating from 1 to 5.
@@ -194,7 +219,7 @@ pub struct ClosedTask {
     pub closed_at: i64,
 }
 
-const TASK_COLUMNS: &str = "id, text, created_at, status, slot, actual_min, skip_reason, priority, estimate_min, planned_at";
+const TASK_COLUMNS: &str = "id, text, created_at, status, slot, actual_min, skip_reason, priority, estimate_min, planned_at, grp";
 
 impl Status {
     #[cfg(test)]
@@ -293,13 +318,13 @@ impl Store {
         Ok(Store { conn })
     }
 
-    /// Saves `text` as a new open task and returns it.
-    pub fn add(&self, text: &str) -> Result<Task, String> {
+    /// Saves `text` as a new open task, in `group` if given, and returns it.
+    pub fn add(&self, text: &str, group: Option<&str>) -> Result<Task, String> {
         let created_at = now_unix();
         self.conn
             .execute(
-                "INSERT INTO tasks (text, created_at) VALUES (?1, ?2)",
-                params![text, created_at],
+                "INSERT INTO tasks (text, created_at, grp) VALUES (?1, ?2, ?3)",
+                params![text, created_at, group],
             )
             .map_err(db_err)?;
         Ok(Task {
@@ -313,6 +338,7 @@ impl Store {
             priority: None,
             estimate_min: None,
             planned_at: None,
+            group: group.map(str::to_string),
         })
     }
 
@@ -345,17 +371,65 @@ impl Store {
         }
     }
 
-    /// Returns the open tasks, oldest first.
-    pub fn list(&self) -> Result<Vec<Task>, String> {
-        self.query_tasks("WHERE status = 'open' ORDER BY id", [])
+    /// Returns the open tasks by group (ungrouped last), then oldest first. With `group`, only that group and its sub-groups.
+    pub fn list(&self, group: Option<&str>) -> Result<Vec<Task>, String> {
+        self.query_tasks(
+            &format!(
+                "WHERE status = 'open' AND {IN_GROUP} ORDER BY grp IS NULL, grp, created_at, id"
+            ),
+            params![group],
+        )
     }
 
-    /// Returns the open tasks that have no plan yet, oldest first.
-    pub fn unplanned(&self) -> Result<Vec<Task>, String> {
+    /// Returns the open tasks that have no plan yet, oldest first. `group` filters as in `list`.
+    pub fn unplanned(&self, group: Option<&str>) -> Result<Vec<Task>, String> {
         self.query_tasks(
-            "WHERE status = 'open' AND planned_at IS NULL ORDER BY id",
-            [],
+            &format!("WHERE status = 'open' AND planned_at IS NULL AND {IN_GROUP} ORDER BY id"),
+            params![group],
         )
+    }
+
+    /// Puts a task in `group`, or takes it out of any group with `None`.
+    pub fn set_group(&self, id: i64, group: Option<&str>) -> Result<(), String> {
+        match self
+            .conn
+            .execute(
+                "UPDATE tasks SET grp = ?2 WHERE id = ?1",
+                params![id, group],
+            )
+            .map_err(db_err)?
+        {
+            0 => Err(format!("no task {id}")),
+            _ => Ok(()),
+        }
+    }
+
+    /// Returns every group in use plus the parents they imply, sorted, each with the number of
+    /// open tasks directly in it.
+    pub fn groups(&self) -> Result<Vec<(String, usize)>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT grp, SUM(status = 'open') FROM tasks WHERE grp IS NOT NULL GROUP BY grp",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+            .map_err(db_err)?;
+        let mut all = std::collections::BTreeMap::new();
+        for row in rows {
+            let (path, open) = row.map_err(db_err)?;
+            let mut prefix = String::new();
+            for part in path.split('/') {
+                if !prefix.is_empty() {
+                    prefix.push('/');
+                }
+                prefix.push_str(part);
+                all.entry(prefix.clone()).or_insert(0usize);
+            }
+            all.insert(path, usize::try_from(open).unwrap_or(0));
+        }
+        Ok(all.into_iter().collect())
     }
 
     /// Returns the task with `id` in any status, or `None`.
@@ -461,7 +535,10 @@ impl Store {
     }
 
     /// Returns open planned tasks that have a first step, oldest first.
-    pub fn open_planned_tasks_with_first_step(&self) -> Result<Vec<OpenPlannedTask>, String> {
+    pub fn open_planned_tasks_with_first_step(
+        &self,
+        group: Option<&str>,
+    ) -> Result<Vec<OpenPlannedTask>, String> {
         let mut stmt = self
             .conn
             .prepare(
@@ -469,11 +546,12 @@ impl Store {
                  FROM tasks t JOIN steps s ON s.task_id = t.id AND s.position = 1
                  WHERE t.status = 'open' AND t.planned_at IS NOT NULL AND t.slot IS NOT NULL
                    AND t.priority IS NOT NULL AND t.estimate_min IS NOT NULL
+                   AND (?1 IS NULL OR t.grp = ?1 OR substr(t.grp, 1, length(?1) + 1) = ?1 || '/')
                  ORDER BY t.id",
             )
             .map_err(db_err)?;
         let rows = stmt
-            .query_map([], |r| {
+            .query_map(params![group], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     r.get::<_, String>(1)?,
@@ -551,6 +629,7 @@ impl Store {
                     r.get::<_, Option<i64>>(7)?,
                     r.get::<_, Option<i64>>(8)?,
                     r.get::<_, Option<i64>>(9)?,
+                    r.get::<_, Option<String>>(10)?,
                 ))
             })
             .map_err(db_err)?;
@@ -567,6 +646,7 @@ impl Store {
                 priority,
                 estimate_min,
                 planned_at,
+                group,
             ) = row.map_err(db_err)?;
             tasks.push(Task {
                 id,
@@ -579,6 +659,7 @@ impl Store {
                 priority,
                 estimate_min,
                 planned_at,
+                group,
             });
         }
         Ok(tasks)
@@ -625,10 +706,17 @@ fn migrate(conn: &Connection) -> Result<(), String> {
             MIGRATE_V2_TO_V3,
             MIGRATE_V3_TO_V4,
             MIGRATE_V4_TO_V5,
+            MIGRATE_V5_TO_V6,
         ],
-        2 => &[MIGRATE_V2_TO_V3, MIGRATE_V3_TO_V4, MIGRATE_V4_TO_V5],
-        3 => &[MIGRATE_V3_TO_V4, MIGRATE_V4_TO_V5],
-        4 => &[MIGRATE_V4_TO_V5],
+        2 => &[
+            MIGRATE_V2_TO_V3,
+            MIGRATE_V3_TO_V4,
+            MIGRATE_V4_TO_V5,
+            MIGRATE_V5_TO_V6,
+        ],
+        3 => &[MIGRATE_V3_TO_V4, MIGRATE_V4_TO_V5, MIGRATE_V5_TO_V6],
+        4 => &[MIGRATE_V4_TO_V5, MIGRATE_V5_TO_V6],
+        5 => &[MIGRATE_V5_TO_V6],
         SCHEMA_VERSION => return Ok(()),
         other => {
             return Err(format!(
@@ -668,12 +756,12 @@ mod tests {
     fn add_returns_an_open_unslotted_task_and_list_shows_it() {
         let (path, dir) = temp_db("add");
         let store = Store::open(&path).unwrap();
-        let task = store.add("buy milk").unwrap();
+        let task = store.add("buy milk", None).unwrap();
         assert_eq!(task.text, "buy milk");
         assert_eq!(task.status, Status::Open);
         assert_eq!(task.slot, None);
         assert!(task.created_at > 1_700_000_000);
-        assert_eq!(store.list().unwrap(), vec![task]);
+        assert_eq!(store.list(None).unwrap(), vec![task]);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -681,12 +769,12 @@ mod tests {
     fn list_is_in_insertion_order_and_survives_reopen() {
         let (path, dir) = temp_db("order");
         let store = Store::open(&path).unwrap();
-        store.add("first").unwrap();
-        store.add("second").unwrap();
+        store.add("first", None).unwrap();
+        store.add("second", None).unwrap();
         drop(store);
         let texts: Vec<String> = Store::open(&path)
             .unwrap()
-            .list()
+            .list(None)
             .unwrap()
             .into_iter()
             .map(|t| t.text)
@@ -699,8 +787,8 @@ mod tests {
     fn list_skips_tasks_that_are_not_open() {
         let (path, dir) = temp_db("status");
         let store = Store::open(&path).unwrap();
-        store.add("keep").unwrap();
-        let gone = store.add("gone").unwrap();
+        store.add("keep", None).unwrap();
+        let gone = store.add("gone", None).unwrap();
         store
             .conn
             .execute(
@@ -708,7 +796,12 @@ mod tests {
                 params![Status::Done.as_str(), gone.id],
             )
             .unwrap();
-        let texts: Vec<String> = store.list().unwrap().into_iter().map(|t| t.text).collect();
+        let texts: Vec<String> = store
+            .list(None)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.text)
+            .collect();
         assert_eq!(texts, ["keep"]);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -757,8 +850,8 @@ CREATE TABLE tasks (
         let (path, dir) = temp_db("v1");
         v1_database(&path);
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 5);
-        let open = store.list().unwrap();
+        assert_eq!(user_version(&path), 6);
+        let open = store.list(None).unwrap();
         assert_eq!(open.len(), 1);
         assert_eq!(open[0].text, "old open");
         assert_eq!(open[0].created_at, 100);
@@ -776,8 +869,8 @@ CREATE TABLE tasks (
         v1_database(&path);
         drop(Store::open(&path).unwrap());
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 5);
-        assert_eq!(store.list().unwrap().len(), 1);
+        assert_eq!(user_version(&path), 6);
+        assert_eq!(store.list(None).unwrap().len(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -807,13 +900,13 @@ CREATE TABLE tasks (
     fn complete_stores_minutes_or_null() {
         let (path, dir) = temp_db("complete");
         let store = Store::open(&path).unwrap();
-        let a = store.add("a").unwrap();
-        let b = store.add("b").unwrap();
+        let a = store.add("a", None).unwrap();
+        let b = store.add("b", None).unwrap();
         store.complete(a.id, Some(25)).unwrap();
         store.complete(b.id, None).unwrap();
         assert_eq!(row(&store, a.id), ("done".into(), Some(25), None));
         assert_eq!(row(&store, b.id), ("done".into(), None, None));
-        assert!(store.list().unwrap().is_empty());
+        assert!(store.list(None).unwrap().is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -822,7 +915,7 @@ CREATE TABLE tasks (
         let (path, dir) = temp_db("skip");
         let store = Store::open(&path).unwrap();
         for reason in SkipReason::ALL {
-            let task = store.add("t").unwrap();
+            let task = store.add("t", None).unwrap();
             store.skip(task.id, reason).unwrap();
             let expected = (
                 "skipped".to_string(),
@@ -833,7 +926,7 @@ CREATE TABLE tasks (
             assert_eq!(SkipReason::parse(reason.as_str()), Ok(reason));
         }
         assert!(SkipReason::parse("nonsense").is_err());
-        assert!(store.list().unwrap().is_empty());
+        assert!(store.list(None).unwrap().is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -841,8 +934,8 @@ CREATE TABLE tasks (
     fn complete_and_skip_refuse_unknown_and_closed_tasks_and_change_nothing() {
         let (path, dir) = temp_db("closed");
         let store = Store::open(&path).unwrap();
-        let done = store.add("done").unwrap();
-        let skipped = store.add("skipped").unwrap();
+        let done = store.add("done", None).unwrap();
+        let skipped = store.add("skipped", None).unwrap();
         store.complete(done.id, Some(10)).unwrap();
         store.skip(skipped.id, SkipReason::Frozen).unwrap();
         assert_eq!(store.complete(99, None), Err("no open task 99".into()));
@@ -988,9 +1081,9 @@ CREATE TABLE steps (
         let (path, dir) = temp_db("v3");
         v3_database(&path);
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 5);
+        assert_eq!(user_version(&path), 6);
         assert_eq!(checkin_count(&path), 1);
-        assert_eq!(store.list().unwrap()[0].text, "v3 open");
+        assert_eq!(store.list(None).unwrap()[0].text, "v3 open");
         assert_eq!(store.steps(1).unwrap(), ["first step"]);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1001,8 +1094,8 @@ CREATE TABLE steps (
         v3_database(&path);
         drop(Store::open(&path).unwrap());
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 5);
-        assert_eq!(store.list().unwrap().len(), 1);
+        assert_eq!(user_version(&path), 6);
+        assert_eq!(store.list(None).unwrap().len(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1028,7 +1121,7 @@ CREATE TABLE steps (
     fn a_fresh_database_has_the_checkins_table_with_its_checks() {
         let (path, dir) = temp_db("v4fresh");
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 5);
+        assert_eq!(user_version(&path), 6);
         assert_eq!(checkin_count(&path), 1);
         let insert = |cols: &str, vals: &str| {
             store.conn.execute(
@@ -1120,8 +1213,8 @@ CREATE TABLE steps (
         let (path, dir) = temp_db("v2");
         v2_database(&path);
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 5);
-        let open = store.list().unwrap();
+        assert_eq!(user_version(&path), 6);
+        let open = store.list(None).unwrap();
         assert_eq!(open.len(), 1);
         assert_eq!(open[0].text, "v2 open");
         assert_eq!(open[0].planned_at, None);
@@ -1137,8 +1230,8 @@ CREATE TABLE steps (
         v2_database(&path);
         drop(Store::open(&path).unwrap());
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 5);
-        assert_eq!(store.list().unwrap().len(), 1);
+        assert_eq!(user_version(&path), 6);
+        assert_eq!(store.list(None).unwrap().len(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1168,7 +1261,7 @@ CREATE TABLE steps (
     fn foreign_keys_are_enforced_and_planning_checks_reject_bad_values() {
         let (path, dir) = temp_db("v3checks");
         let store = Store::open(&path).unwrap();
-        store.add("x").unwrap();
+        store.add("x", None).unwrap();
         for bad in [
             "INSERT INTO steps (task_id, position, text) VALUES (99, 1, 'orphan')",
             "UPDATE tasks SET priority = 0",
@@ -1185,11 +1278,11 @@ CREATE TABLE steps (
     fn save_plans_stores_results_and_hides_planned_tasks_from_unplanned() {
         let (path, dir) = temp_db("save");
         let store = Store::open(&path).unwrap();
-        store.add("one").unwrap();
-        store.add("two").unwrap();
-        assert_eq!(store.unplanned().unwrap().len(), 2);
+        store.add("one", None).unwrap();
+        store.add("two", None).unwrap();
+        assert_eq!(store.unplanned(None).unwrap().len(), 2);
         store.save_plans(&[plan(2, 3, &["x", "y", "z"])]).unwrap();
-        let left = store.unplanned().unwrap();
+        let left = store.unplanned(None).unwrap();
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].id, 1);
         let two = store.get(2).unwrap().unwrap();
@@ -1209,10 +1302,15 @@ CREATE TABLE steps (
         let (path, dir) = temp_db("unplanned");
         let store = Store::open(&path).unwrap();
         for t in ["a", "b", "c"] {
-            store.add(t).unwrap();
+            store.add(t, None).unwrap();
         }
         store.skip(2, SkipReason::Other).unwrap();
-        let ids: Vec<i64> = store.unplanned().unwrap().iter().map(|t| t.id).collect();
+        let ids: Vec<i64> = store
+            .unplanned(None)
+            .unwrap()
+            .iter()
+            .map(|t| t.id)
+            .collect();
         assert_eq!(ids, [1, 3]);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1221,11 +1319,11 @@ CREATE TABLE steps (
     fn save_plans_rolls_back_everything_when_one_plan_fails() {
         let (path, dir) = temp_db("txn");
         let store = Store::open(&path).unwrap();
-        store.add("one").unwrap();
-        store.add("two").unwrap();
+        store.add("one", None).unwrap();
+        store.add("two", None).unwrap();
         let result = store.save_plans(&[plan(1, 1, &["a", "b", "c"]), plan(99, 1, &["a"])]);
         assert!(result.is_err());
-        assert_eq!(store.unplanned().unwrap().len(), 2);
+        assert_eq!(store.unplanned(None).unwrap().len(), 2);
         assert!(store.steps(1).unwrap().is_empty());
         let again = store.save_plans(&[plan(1, 1, &["a", "b", "c"])]);
         assert!(again.is_ok());
@@ -1250,9 +1348,9 @@ CREATE TABLE steps (
         let (path, dir) = temp_db("closedat");
         let store = Store::open(&path).unwrap();
         let (a, b, c) = (
-            store.add("a").unwrap(),
-            store.add("b").unwrap(),
-            store.add("c").unwrap(),
+            store.add("a", None).unwrap(),
+            store.add("b", None).unwrap(),
+            store.add("c", None).unwrap(),
         );
         let before = now_unix();
         store.complete(a.id, None).unwrap();
@@ -1317,8 +1415,8 @@ CREATE TABLE checkins (
         let (path, dir) = temp_db("v4");
         v4_database(&path);
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 5);
-        assert_eq!(store.list().unwrap()[0].text, "v4 open");
+        assert_eq!(user_version(&path), 6);
+        assert_eq!(store.list(None).unwrap()[0].text, "v4 open");
         assert_eq!(row(&store, 1), ("done".into(), Some(12), None));
         assert_eq!(closed_at(&store, 1), None);
         store.complete(2, None).unwrap();
@@ -1332,8 +1430,8 @@ CREATE TABLE checkins (
         v4_database(&path);
         drop(Store::open(&path).unwrap());
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 5);
-        assert_eq!(store.list().unwrap().len(), 1);
+        assert_eq!(user_version(&path), 6);
+        assert_eq!(store.list(None).unwrap().len(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1354,7 +1452,7 @@ CREATE TABLE checkins (
     fn a_fresh_database_is_at_v5() {
         let (path, dir) = temp_db("v5fresh");
         drop(Store::open(&path).unwrap());
-        assert_eq!(user_version(&path), 5);
+        assert_eq!(user_version(&path), 6);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1401,7 +1499,7 @@ CREATE TABLE checkins (
         let (path, dir) = temp_db("open_planned");
         let store = Store::open(&path).unwrap();
         for text in ["planned", "unplanned", "finished", "later"] {
-            store.add(text).unwrap();
+            store.add(text, None).unwrap();
         }
         store
             .save_plans(&[
@@ -1411,7 +1509,7 @@ CREATE TABLE checkins (
             ])
             .unwrap();
         store.complete(3, None).unwrap();
-        let got = store.open_planned_tasks_with_first_step().unwrap();
+        let got = store.open_planned_tasks_with_first_step(None).unwrap();
         assert_eq!(
             got,
             [
@@ -1441,7 +1539,7 @@ CREATE TABLE checkins (
         let (path, dir) = temp_db("closed_since");
         let store = Store::open(&path).unwrap();
         for text in ["a", "b", "c", "d", "e"] {
-            store.add(text).unwrap();
+            store.add(text, None).unwrap();
         }
         store
             .conn
@@ -1473,6 +1571,93 @@ CREATE TABLE checkins (
                 },
             ]
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn temp_store(name: &str) -> (Store, PathBuf) {
+        let (path, dir) = temp_db(name);
+        (Store::open(&path).unwrap(), dir)
+    }
+
+    #[test]
+    fn group_paths_are_tidied_and_bad_ones_refused() {
+        assert_eq!(normalize_group(" /Work/ProjX/ "), Ok("work/projx".into()));
+        for bad in ["", "  ", "/", "work//x", "my work", "a@b"] {
+            assert!(normalize_group(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_group_filter_includes_sub_groups_but_not_look_alike_names() {
+        let (store, dir) = temp_store("groups-filter");
+        for (text, group) in [
+            ("a", Some("work")),
+            ("b", Some("work/projx")),
+            ("c", Some("workshop")),
+            ("d", Some("personal")),
+            ("e", None),
+        ] {
+            store.add(text, group).unwrap();
+        }
+        let texts =
+            |g| -> Vec<String> { store.list(g).unwrap().into_iter().map(|t| t.text).collect() };
+        assert_eq!(texts(Some("work")), ["a", "b"]);
+        assert_eq!(texts(Some("work/projx")), ["b"]);
+        assert_eq!(texts(Some("nothing")), Vec::<String>::new());
+        assert_eq!(texts(None), ["d", "a", "b", "c", "e"]);
+        assert_eq!(store.unplanned(Some("personal")).unwrap().len(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn set_group_moves_a_task_and_none_clears_it() {
+        let (store, dir) = temp_store("groups-move");
+        let task = store.add("x", None).unwrap();
+        store.set_group(task.id, Some("work/projx")).unwrap();
+        assert_eq!(store.list(Some("work")).unwrap().len(), 1);
+        store.set_group(task.id, None).unwrap();
+        assert!(store.list(Some("work")).unwrap().is_empty());
+        assert_eq!(store.list(None).unwrap().len(), 1);
+        assert_eq!(store.set_group(99, None), Err("no task 99".to_string()));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn groups_lists_implied_parents_with_open_counts() {
+        let (store, dir) = temp_store("groups-list");
+        store.add("a", Some("work/projx")).unwrap();
+        let b = store.add("b", Some("work/projx")).unwrap();
+        store.add("c", Some("personal")).unwrap();
+        store.add("loose", None).unwrap();
+        store.complete(b.id, None).unwrap();
+        assert_eq!(
+            store.groups().unwrap(),
+            [
+                ("personal".to_string(), 1),
+                ("work".to_string(), 0),
+                ("work/projx".to_string(), 1),
+            ]
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_v5_database_migrates_to_v6_with_no_groups() {
+        let (path, dir) = temp_db("v5");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!(
+                "{V4_SCHEMA} ALTER TABLE tasks ADD COLUMN closed_at INTEGER;
+                 PRAGMA user_version = 5;
+                 INSERT INTO tasks (text, created_at) VALUES ('old', 1);"
+            ))
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(user_version(&path), 6);
+        assert_eq!(store.list(None).unwrap().len(), 1);
+        assert!(store.groups().unwrap().is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use crate::store::{PlannedTask, Slot, Store, Task};
+use crate::style::Style;
 
 /// Most tasks sent in one run.
 pub const MAX_TASKS: usize = 25;
@@ -148,9 +149,14 @@ pub fn validate(plans: &[PlannedTask], sent: &[Task]) -> Result<(), String> {
     }
 }
 
-/// Plans the oldest unplanned tasks in one call and stores the result.
-pub fn run(store: &Store, planner: &dyn Planner) -> Result<String, String> {
-    let mut tasks = store.unplanned()?;
+/// Plans the oldest unplanned tasks (only those in `group` if given) in one call and stores the result.
+pub fn run(
+    store: &Store,
+    planner: &dyn Planner,
+    group: Option<&str>,
+    style: &Style,
+) -> Result<String, String> {
+    let mut tasks = store.unplanned(group)?;
     if tasks.is_empty() {
         return Ok("nothing to plan right now. Every open task already has a plan.".to_string());
     }
@@ -166,11 +172,11 @@ pub fn run(store: &Store, planner: &dyn Planner) -> Result<String, String> {
         .iter()
         .map(|p| {
             format!(
-                "{}  P{}  {}  ~{} min  {}",
-                p.id,
-                p.priority,
-                p.slot.as_str(),
-                p.estimate_min,
+                "{}  {}  {}  {}  {}",
+                style.id(&p.id.to_string()),
+                style.meta(&format!("P{}", p.priority)),
+                style.meta(p.slot.as_str()),
+                style.meta(&format!("~{} min", p.estimate_min)),
                 p.steps[0].trim()
             )
         })
@@ -205,6 +211,7 @@ mod tests {
             priority: None,
             estimate_min: None,
             planned_at: None,
+            group: None,
         }
     }
 
@@ -410,22 +417,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let store = Store::open(&dir.join("coach.db")).unwrap();
         for i in 0..tasks {
-            store.add(&format!("task {i}")).unwrap();
+            store.add(&format!("task {i}"), None).unwrap();
         }
         (store, dir)
+    }
+
+    #[test]
+    fn a_group_limits_what_is_sent_to_the_planner() {
+        let (store, dir) = store("group", 0);
+        store.add("loose", None).unwrap();
+        store.add("in work", Some("work/projx")).unwrap();
+        store.add("elsewhere", Some("personal")).unwrap();
+        let planner = Fake::echo();
+        run(&store, &planner, Some("work"), &Style::PLAIN).unwrap();
+        assert_eq!(*planner.seen.borrow(), [2]);
+        assert_eq!(store.unplanned(None).unwrap().len(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn nothing_to_plan_is_friendly_and_makes_no_call() {
         let (store, dir) = store("none", 0);
         let planner = Fake::echo();
-        let out = run(&store, &planner).unwrap();
+        let out = run(&store, &planner, None, &Style::PLAIN).unwrap();
         assert!(out.contains("nothing to plan"), "{out}");
         assert_eq!(planner.calls.get(), 0);
-        store.add("x").unwrap();
-        run(&store, &planner).unwrap();
+        store.add("x", None).unwrap();
+        run(&store, &planner, None, &Style::PLAIN).unwrap();
         assert_eq!(planner.calls.get(), 1);
-        assert!(run(&store, &planner).unwrap().contains("nothing to plan"));
+        assert!(
+            run(&store, &planner, None, &Style::PLAIN)
+                .unwrap()
+                .contains("nothing to plan")
+        );
         assert_eq!(planner.calls.get(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -434,9 +458,9 @@ mod tests {
     fn at_most_25_oldest_tasks_are_sent_and_the_rest_wait() {
         let (store, dir) = store("cap", 30);
         let planner = Fake::echo();
-        let out = run(&store, &planner).unwrap();
+        let out = run(&store, &planner, None, &Style::PLAIN).unwrap();
         assert_eq!(*planner.seen.borrow(), (1..=25).collect::<Vec<i64>>());
-        assert_eq!(store.unplanned().unwrap().len(), 5);
+        assert_eq!(store.unplanned(None).unwrap().len(), 5);
         assert!(out.contains("5 more will wait for the next run"), "{out}");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -444,7 +468,7 @@ mod tests {
     #[test]
     fn output_has_one_line_per_task_and_a_total() {
         let (store, dir) = store("out", 2);
-        let out = run(&store, &Fake::echo()).unwrap();
+        let out = run(&store, &Fake::echo(), None, &Style::PLAIN).unwrap();
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(lines[0], "1  P2  work  ~30 min  open the app");
         assert_eq!(lines[1], "2  P2  work  ~30 min  open the app");
@@ -456,7 +480,13 @@ mod tests {
     #[test]
     fn output_is_in_task_order_whatever_order_the_model_used() {
         let (store, dir) = store("order", 2);
-        let out = run(&store, &Fake::new(Ok(vec![good(2), good(1)]))).unwrap();
+        let out = run(
+            &store,
+            &Fake::new(Ok(vec![good(2), good(1)])),
+            None,
+            &Style::PLAIN,
+        )
+        .unwrap();
         assert!(out.starts_with("1  P2"), "{out}");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -475,10 +505,27 @@ mod tests {
             }]),
         ];
         for result in bad {
-            assert!(run(&store, &Fake::new(result)).is_err());
-            assert_eq!(store.unplanned().unwrap().len(), 2);
+            assert!(run(&store, &Fake::new(result), None, &Style::PLAIN).is_err());
+            assert_eq!(store.unplanned(None).unwrap().len(), 2);
             assert!(store.steps(1).unwrap().is_empty());
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn colour_wraps_the_id_priority_slot_and_estimate_and_changes_nothing_else() {
+        let on = Style::new(true);
+        let (db, dir) = store("colour", 2);
+        let coloured = run(&db, &Fake::echo(), None, &on).unwrap();
+        let first = coloured.lines().next().unwrap();
+        assert_eq!(
+            first,
+            "\x1b[1;33m1\x1b[0m  \x1b[2;34mP2\x1b[0m  \x1b[2;34mwork\x1b[0m  \x1b[2;34m~30 min\x1b[0m  open the app"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+        let (db, dir) = store("plain", 2);
+        let plain = run(&db, &Fake::echo(), None, &Style::PLAIN).unwrap();
+        assert_eq!(crate::style::strip_ansi(&coloured), plain);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

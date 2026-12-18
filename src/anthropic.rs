@@ -154,6 +154,7 @@ mod tests {
             priority: None,
             estimate_min: None,
             planned_at: None,
+            group: None,
         }
     }
 

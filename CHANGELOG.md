@@ -34,4 +34,30 @@ All notable changes are recorded here. The format follows
 - `coach plan` runs the installed `claude` CLI headless by default, under your Claude login,
   so it needs no API key. Config keys `backend` (`claude` or `api`, default `claude`) and
   `claude_command` (default `claude`). `backend: api` keeps the API-key path. See ADR 0006.
+- Colour on terminals, from the terminal's own 16-colour theme: teal headings, bold green
+  commands, bold yellow ids, dim blue details. Red marks only the `coach:` prefix of an
+  error. `--color auto|always|never` (before or after the command), `NO_COLOR` and
+  `CLICOLOR_FORCE` choose. Output is byte-identical with colour off, so pipes and scripts
+  are unchanged.
+- A full help guide behind `coach`, `coach --help`, `-h` and `coach help`, and help for each
+  command with `coach <command> --help` or `coach help <command>`. It lists commands,
+  options, a typical day, examples, skip reasons, every config key with its default and range,
+  environment variables, files, privacy and exit codes. An unknown command exits 2 with a hint.
+- `make install` puts `coach` on your PATH (`~/.cargo/bin`); `make uninstall` removes it.
 - Repository setup: hooks, CI gates, Dependabot, release workflow.
+- `coach add -i` (or `--interactive`): add many tasks, one per line, until a blank line.
+  At a terminal it uses `rustyline` (ADR 0008), so Tab completes `@group` names.
+- Groups: slash-path folders such as `work/projx` (schema version 6, ADR 0007). `coach add
+  --group PATH`, `@path text` lines in `add -i`, `coach move <id> <group|none>`, `coach groups
+  [--names]`, and `--group PATH` on `list`, `plan` and `today` (sub-groups included).
+- `coach completions bash|zsh|fish`: Tab completes commands and group names.
+- `coach list` rows now read id, time added (`Fri 18 Dec 12:02`, in `utc_offset_minutes`),
+  group and text, ordered by group then oldest.
+
+### Changed
+- `plan` with the `claude` backend now removes every `ANTHROPIC_*` variable from the child's
+  environment, not just the key, token and base URL (ADR 0009).
+- `utc_offset_minutes` also sets the times `coach list` shows.
+
+- Usage errors for unknown commands and options now say `unknown command` or `unknown option`
+  and point to `coach --help` instead of printing the whole usage text. Exit code 2 is unchanged.

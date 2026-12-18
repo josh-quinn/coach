@@ -20,6 +20,8 @@ allow = [
   "Zlib",
   # webpki-roots (the CA bundle ureq uses for TLS) ships Mozilla's root list under this licence.
   "CDLA-Permissive-2.0",
+  # clipboard-win (a Windows-only dependency of rustyline, used for Tab completion) is Boost-licensed.
+  "BSL-1.0",
 ]
 confidence-threshold = 0.9
 # The list is policy, not inventory: no warning for allowed licences no crate uses yet.

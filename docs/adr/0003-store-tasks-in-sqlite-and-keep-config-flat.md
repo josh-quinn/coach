@@ -15,7 +15,7 @@ for the task fields known today. The owner keeps hand-edited tool config under
 
 We will store tasks in one SQLite file, through the `rusqlite` crate with the `bundled`
 feature, so no system SQLite is needed. The schema version lives in `PRAGMA user_version`
-(now 1). The `tasks` table already holds `status` (open, done, skipped) and `slot` (work,
+(1 when this was written; it has grown with each feature, see ADR 0007 for v6). The `tasks` table already holds `status` (open, done, skipped) and `slot` (work,
 after, weekend) as CHECKed text columns, so later features need no migration for them.
 
 We will read config from `<root>/coach/config.yaml`, where the root is `TOOLS_CONFIG`, then

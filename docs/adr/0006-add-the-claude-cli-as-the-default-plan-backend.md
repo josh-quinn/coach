@@ -1,6 +1,6 @@
 # 0006. Add the claude CLI as the default plan backend
 
-- **Status**: Accepted
+- **Status**: Accepted (environment handling superseded in part by [0009](0009-strip-every-anthropic-variable-from-the-plan-child.md))
 - **Date**: 2026-12-11
 - **Spec**: "Decisions" in `.claude/progress.md` (2026-12-11, owner has no API key)
 

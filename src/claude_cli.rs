@@ -20,6 +20,19 @@ const REMOVED_ENV: [&str; 3] = [
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_BASE_URL",
 ];
+/// Every name the child must not inherit: the three always, plus any other `ANTHROPIC_*`
+/// variable in `ambient` (custom headers, model overrides and the like), so the child runs on
+/// the owner's login and nothing else.
+fn names_to_remove(ambient: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut names: Vec<String> = REMOVED_ENV.iter().map(|n| n.to_string()).collect();
+    for name in ambient {
+        if name.starts_with("ANTHROPIC_") && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.sort();
+    names
+}
 const LOGIN_MESSAGE: &str = "run claude and log in, then try again";
 
 /// Plans tasks by running the installed `claude` CLI headless, under the owner's login.
@@ -87,7 +100,8 @@ impl ClaudeCliPlanner {
     pub fn build_command(&self, dir: &Path) -> Command {
         let mut cmd = Command::new(&self.command);
         cmd.args(self.args()).current_dir(dir);
-        for name in REMOVED_ENV {
+        let ambient = std::env::vars_os().filter_map(|(name, _)| name.into_string().ok());
+        for name in names_to_remove(ambient) {
             cmd.env_remove(name);
         }
         cmd
@@ -319,27 +333,42 @@ mod tests {
     }
 
     #[test]
-    fn the_child_environment_loses_the_three_anthropic_variables_and_nothing_else() {
+    fn the_child_environment_only_ever_loses_anthropic_variables() {
         let cmd = planner().build_command(Path::new("/work"));
         let changes: Vec<(String, bool)> = cmd
             .get_envs()
             .map(|(k, v)| (k.to_string_lossy().into_owned(), v.is_none()))
             .collect();
-        let mut removed: Vec<&str> = changes
-            .iter()
-            .filter(|(_, gone)| *gone)
-            .map(|(k, _)| k.as_str())
-            .collect();
-        removed.sort();
+        assert!(
+            changes
+                .iter()
+                .all(|(name, gone)| *gone && name.starts_with("ANTHROPIC_"))
+        );
+        for name in REMOVED_ENV {
+            assert!(changes.iter().any(|(n, _)| n == name), "{name}");
+        }
+    }
+
+    #[test]
+    fn every_ambient_anthropic_variable_is_removed_and_others_are_kept() {
+        let ambient = [
+            "PATH",
+            "ANTHROPIC_CUSTOM_HEADERS",
+            "ANTHROPIC_MODEL",
+            "ANTHROPIC_API_KEY",
+            "HOME",
+        ]
+        .map(String::from);
         assert_eq!(
-            removed,
+            names_to_remove(ambient),
             [
                 "ANTHROPIC_API_KEY",
                 "ANTHROPIC_AUTH_TOKEN",
-                "ANTHROPIC_BASE_URL"
+                "ANTHROPIC_BASE_URL",
+                "ANTHROPIC_CUSTOM_HEADERS",
+                "ANTHROPIC_MODEL"
             ]
         );
-        assert_eq!(changes.len(), 3);
     }
 
     #[test]
@@ -523,6 +552,7 @@ mod tests {
             priority: None,
             estimate_min: None,
             planned_at: None,
+            group: None,
         }];
         assert_eq!(planner.plan(&tasks).unwrap().len(), 0);
         let input = std::fs::read_to_string(format!("{path}.in")).unwrap();

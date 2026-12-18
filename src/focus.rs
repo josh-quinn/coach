@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::config::FocusSettings;
 use crate::store::{Checkin, OpenPlannedTask, SkipReason, Slot, Status, Store};
+use crate::style::Style;
 
 const SECONDS_PER_DAY: i64 = 86_400;
 const HISTORY_DAYS: i64 = 14;
@@ -189,7 +190,12 @@ fn skip_hint(closed: &[&Closed]) -> Option<SkipReason> {
 }
 
 /// Reads everything `pick` needs from the store.
-pub fn gather(store: &Store, now_unix: i64, config: FocusSettings) -> Result<PickInput, String> {
+pub fn gather(
+    store: &Store,
+    now_unix: i64,
+    config: FocusSettings,
+    group: Option<&str>,
+) -> Result<PickInput, String> {
     let offset = config.utc_offset_minutes;
     let now_day = day_number(now_unix, offset);
     let since = day_start(history_start(now_day), offset);
@@ -219,8 +225,8 @@ pub fn gather(store: &Store, now_unix: i64, config: FocusSettings) -> Result<Pic
             .map(|c| summary(&c))
             .filter(|c| c.day == now_day),
         recent_checkins: store.checkins_since(since)?.iter().map(summary).collect(),
-        open_tasks: store.open_planned_tasks_with_first_step()?,
-        waiting_for_plan: store.unplanned()?.len(),
+        open_tasks: store.open_planned_tasks_with_first_step(group)?,
+        waiting_for_plan: store.unplanned(group)?.len(),
         closed,
     })
 }
@@ -340,24 +346,25 @@ fn estimate_text(pick: &Pick) -> String {
     }
 }
 
-pub fn render(focus: &Focus) -> String {
+pub fn render(focus: &Focus, style: &Style) -> String {
     let mut blocks: Vec<String> = Vec::new();
     if focus.picks.is_empty() {
         blocks.push(EMPTY.to_string());
     } else {
-        blocks.push(format!("Today's focus ({})", focus.picks.len()));
+        blocks.push(style.heading(&format!("Today's focus ({})", focus.picks.len())));
         blocks.extend(focus.picks.iter().map(|p| {
             format!(
-                "{}  {}\n  first step: {}\n  {}",
-                p.id,
+                "{}  {}\n  {} {}\n  {}",
+                style.id(&p.id.to_string()),
                 p.text,
+                style.hint("first step:"),
                 p.first_step,
-                estimate_text(p)
+                style.meta(&estimate_text(p))
             )
         }));
     }
     if !focus.notes.is_empty() {
-        let notes: Vec<String> = focus.notes.iter().map(|n| n.text()).collect();
+        let notes: Vec<String> = focus.notes.iter().map(|n| style.note(&n.text())).collect();
         blocks.push(notes.join("\n"));
     }
     blocks.join("\n\n")
@@ -588,7 +595,7 @@ mod tests {
         assert_eq!(focus.picks.len(), 3);
         assert_eq!(focus.notes, [Note::NoCheckin]);
         assert_eq!(
-            render(&focus).lines().last(),
+            render(&focus, &Style::PLAIN).lines().last(),
             Some("No check-in yet today. coach morning takes under a minute.")
         );
     }
@@ -843,7 +850,7 @@ mod tests {
         let focus = pick(&input(Vec::new()));
         assert!(focus.picks.is_empty());
         assert_eq!(
-            render(&focus),
+            render(&focus, &Style::PLAIN),
             "Nothing planned for today. Add tasks with coach add, then run coach plan."
         );
         let mut i = input(vec![task(1, Slot::Work, 1, 10)]);
@@ -888,7 +895,7 @@ mod tests {
 
 Starting has been hard lately. Today's first steps are the smallest ones; do just step 1.
 2 tasks are waiting for coach plan";
-        assert_eq!(render(&pick(&i)), want);
+        assert_eq!(render(&pick(&i), &Style::PLAIN), want);
     }
 
     fn sample_pick() -> Pick {
@@ -939,12 +946,15 @@ Starting has been hard lately. Today's first steps are the smallest ones; do jus
                 picks: vec![sample_pick()],
                 notes: vec![note],
             };
-            assert!(render(&focus).ends_with(text), "{note:?}");
+            assert!(render(&focus, &Style::PLAIN).ends_with(text), "{note:?}");
         }
-        let burnout = render(&Focus {
-            picks: vec![sample_pick()],
-            notes: vec![Note::Burnout],
-        });
+        let burnout = render(
+            &Focus {
+                picks: vec![sample_pick()],
+                notes: vec![Note::Burnout],
+            },
+            &Style::PLAIN,
+        );
         assert!(burnout.contains("light"), "{burnout}");
     }
 
@@ -964,7 +974,7 @@ Starting has been hard lately. Today's first steps are the smallest ones; do jus
     fn seeded(store: &Store) {
         use crate::store::{NewCheckin, PlannedTask, Score, SelfCare};
         for text in ["one", "two", "three", "four"] {
-            store.add(text).unwrap();
+            store.add(text, None).unwrap();
         }
         let plan = |id| PlannedTask {
             id,
@@ -997,7 +1007,7 @@ Starting has been hard lately. Today's first steps are the smallest ones; do jus
             focus_count: 3,
         };
         let at = now();
-        let input = gather(&store, at, config).unwrap();
+        let input = gather(&store, at, config, None).unwrap();
         let day = day_number(at, 0);
         assert_eq!(input.now_day, day);
         assert_eq!(input.weekday, Weekday::of_day(day));
@@ -1030,15 +1040,54 @@ Starting has been hard lately. Today's first steps are the smallest ones; do jus
             utc_offset_minutes: 60,
             focus_count: 3,
         };
-        let input = gather(&store, at, config).unwrap();
+        let input = gather(&store, at, config, None).unwrap();
         assert_eq!(input.now_day, day_number(at, 60));
         assert_eq!(input.today_checkin.map(|c| c.day), Some(day_number(at, 60)));
-        let tomorrow = gather(&store, at + 2 * SECONDS_PER_DAY, config).unwrap();
+        let tomorrow = gather(&store, at + 2 * SECONDS_PER_DAY, config, None).unwrap();
         assert_eq!(tomorrow.today_checkin, None);
         assert_eq!(tomorrow.recent_checkins.len(), 1);
         assert_eq!(tomorrow.closed.len(), 2);
-        let much_later = gather(&store, at + 20 * SECONDS_PER_DAY, config).unwrap();
+        let much_later = gather(&store, at + 20 * SECONDS_PER_DAY, config, None).unwrap();
         assert!(much_later.recent_checkins.is_empty() && much_later.closed.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn colour_marks_the_header_ids_labels_estimates_and_notes() {
+        let mut i = input(vec![task(7, Slot::After, 1, 10)]);
+        i.waiting_for_plan = 2;
+        let focus = pick(&i);
+        let on = Style::new(true);
+        let coloured = render(&focus, &on);
+        let want = [
+            "\x1b[1;36mToday's focus (1)\x1b[0m",
+            "",
+            "\x1b[1;33m7\x1b[0m  task 7",
+            "  \x1b[2mfirst step:\x1b[0m step 7",
+            "  \x1b[2;34m~10 min\x1b[0m",
+            "",
+            "\x1b[36m2 tasks are waiting for coach plan\x1b[0m",
+        ]
+        .join("\n");
+        assert_eq!(coloured, want);
+        assert_eq!(
+            crate::style::strip_ansi(&coloured),
+            render(&focus, &Style::PLAIN)
+        );
+    }
+
+    #[test]
+    fn the_burnout_note_is_in_the_note_colour_never_red() {
+        let focus = Focus {
+            picks: vec![sample_pick()],
+            notes: vec![Note::Burnout],
+        };
+        let coloured = render(&focus, &Style::new(true));
+        let note = coloured.lines().last().unwrap();
+        assert!(
+            note.starts_with("\x1b[36m") && note.ends_with("\x1b[0m"),
+            "{note}"
+        );
+        assert!(!coloured.contains("\x1b[31m") && !coloured.contains("1;31m"));
     }
 }

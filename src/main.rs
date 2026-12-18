@@ -1,12 +1,17 @@
 mod anthropic;
 mod claude_cli;
+mod completions;
 mod config;
 mod focus;
+mod help;
+mod interactive;
 mod morning;
 mod plan;
 mod store;
+mod style;
+mod when;
 
-use std::io;
+use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -16,83 +21,196 @@ use claude_cli::ClaudeCliPlanner;
 use config::{Backend, Config};
 use morning::MorningError;
 use store::{SkipReason, Store};
-
-const USAGE: &str = "usage: coach <command>
-
-commands:
-  add <text>              save a task
-  list                    show open tasks
-  done <id> [--took MIN]  finish a task, optionally with the minutes it took
-  skip <id> <reason>      set a task aside and say why (see reasons below)
-  plan                    ask Claude to sort new tasks into small steps
-  show <id>               show a task's slot, estimate and steps
-  morning                 a quick check-in: sleep, energy, mood (under a minute)
-  today                   today's focus: a few tasks, each with its first step
-
-plan runs the claude CLI under your Claude login and sends task text to Anthropic.
-With backend: api in the config it uses ANTHROPIC_API_KEY instead. Every other command
-works offline. Check-in answers stay on this machine.
-
-options:
-  -h, --help     show this help
-  -V, --version  show the version";
-
-fn usage() -> String {
-    format!("{USAGE}\n\nskip reasons:\n{}", reasons_help())
-}
-
-fn reasons_help() -> String {
-    SkipReason::ALL
-        .iter()
-        .map(|r| format!("  {:<11} {}", r.as_str(), r.meaning()))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
+use style::{ColorFlag, Env, Style, decide};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
-    Help,
+    Help(Option<&'static str>),
     Version,
-    Add(String),
-    List,
+    Add { text: String, group: Option<String> },
+    AddInteractive { group: Option<String> },
+    List { group: Option<String> },
     Done { id: i64, took: Option<i64> },
     Skip { id: i64, reason: SkipReason },
-    Plan,
+    Plan { group: Option<String> },
     Show(i64),
     Morning,
-    Today,
+    Today { group: Option<String> },
+    Move { id: i64, group: Option<String> },
+    Groups { names: bool },
+    Completions(String),
 }
 
 /// Turns the command-line arguments (without the program name) into a command.
 fn parse(args: &[String]) -> Result<Command, String> {
-    match args {
-        [] => Ok(Command::Help),
-        [a] if a == "--version" || a == "-V" => Ok(Command::Version),
-        [a] if a == "--help" || a == "-h" => Ok(Command::Help),
-        [a] if a == "list" => Ok(Command::List),
-        [a] if a == "plan" => Ok(Command::Plan),
-        [a] if a == "morning" => Ok(Command::Morning),
-        [a] if a == "today" => Ok(Command::Today),
-        [a, rest @ ..] if a == "show" => match rest {
+    let (first, rest) = match args {
+        [] => return Ok(Command::Help(None)),
+        [a] if a == "--version" || a == "-V" => return Ok(Command::Version),
+        [a] if a == "--help" || a == "-h" => return Ok(Command::Help(None)),
+        [first, rest @ ..] => (first.as_str(), rest),
+    };
+    let Some(doc) = help::lookup(first) else {
+        let what = if first.starts_with('-') {
+            "option"
+        } else {
+            "command"
+        };
+        return Err(format!(
+            "unknown {what} {first:?}\nrun coach --help to see every command"
+        ));
+    };
+    if asks_for_help(doc, rest) {
+        return Ok(Command::Help(Some(doc.name)));
+    }
+    match doc.name {
+        "add" => parse_add(rest),
+        "list" => parse_scoped(doc, rest, |group| Command::List { group }),
+        "plan" => parse_scoped(doc, rest, |group| Command::Plan { group }),
+        "morning" => no_arguments(doc, rest, Command::Morning),
+        "today" => parse_scoped(doc, rest, |group| Command::Today { group }),
+        "groups" => match rest {
+            [] => Ok(Command::Groups { names: false }),
+            [flag] if flag == "--names" => Ok(Command::Groups { names: true }),
+            _ => Err(format!("groups takes only --names\nusage: {}", doc.usage())),
+        },
+        "completions" => match rest {
+            [shell] if completions::SHELLS.contains(&shell.as_str()) => {
+                Ok(Command::Completions(shell.clone()))
+            }
+            _ => Err(format!(
+                "completions needs one shell: {}\nusage: {}",
+                completions::SHELLS.join(", "),
+                doc.usage()
+            )),
+        },
+        "move" => parse_move(rest),
+        "show" => match rest {
             [id] => Ok(Command::Show(parse_id(id)?)),
             _ => Err("show needs one task id\nusage: coach show <id>".to_string()),
         },
-        [a, words @ ..] if a == "add" || a == "a" => {
-            let text = words.join(" ");
-            let text = text.trim();
-            if text.is_empty() {
-                Err(format!("add needs some text\n{}", usage()))
+        "done" => parse_done(rest),
+        "skip" => parse_skip(rest),
+        "help" => parse_help(rest),
+        other => unreachable!("{other} is documented but has no parser"),
+    }
+}
+
+/// `add` takes free text, so only a lone `--help` or `-h` asks for help there.
+fn asks_for_help(doc: &help::CommandDoc, rest: &[String]) -> bool {
+    let is_help = |w: &String| w == "--help" || w == "-h";
+    if doc.name == "add" {
+        matches!(rest, [w] if is_help(w))
+    } else {
+        rest.iter().any(is_help)
+    }
+}
+
+fn no_arguments(
+    doc: &help::CommandDoc,
+    rest: &[String],
+    command: Command,
+) -> Result<Command, String> {
+    if rest.is_empty() {
+        Ok(command)
+    } else {
+        Err(format!(
+            "{} takes no arguments\nusage: {}",
+            doc.name,
+            doc.usage()
+        ))
+    }
+}
+
+fn is_group_flag(word: &str) -> bool {
+    word == "--group" || word == "-g"
+}
+
+/// Takes a leading `--group PATH` (also `-g PATH` or `--group=PATH`) off `words`.
+fn take_group(words: &[String]) -> Result<(Option<String>, &[String]), String> {
+    match words {
+        [flag] if is_group_flag(flag) => {
+            Err("--group needs a path\nexample: --group work/projx".to_string())
+        }
+        [flag, path, rest @ ..] if is_group_flag(flag) => {
+            Ok((Some(store::normalize_group(path)?), rest))
+        }
+        [first, rest @ ..] if first.starts_with("--group=") => {
+            let path = &first["--group=".len()..];
+            Ok((Some(store::normalize_group(path)?), rest))
+        }
+        _ => Ok((None, words)),
+    }
+}
+
+/// `list`, `plan` and `today` take nothing, or one `--group PATH` to look at part of the list.
+fn parse_scoped(
+    doc: &help::CommandDoc,
+    rest: &[String],
+    make: fn(Option<String>) -> Command,
+) -> Result<Command, String> {
+    match take_group(rest)? {
+        (group, []) => Ok(make(group)),
+        _ => Err(format!(
+            "{} takes only --group PATH\nusage: {}",
+            doc.name,
+            doc.usage()
+        )),
+    }
+}
+
+fn parse_move(args: &[String]) -> Result<Command, String> {
+    let usage = "usage: coach move <id> <group|none>";
+    match args {
+        [id, group] => {
+            let group = if group == "none" {
+                None
             } else {
-                Ok(Command::Add(text.to_string()))
+                Some(store::normalize_group(group)?)
+            };
+            Ok(Command::Move {
+                id: parse_id(id)?,
+                group,
+            })
+        }
+        _ => Err(format!("move needs a task id and a group\n{usage}")),
+    }
+}
+
+/// `add` takes free text. A leading `--group PATH` files it; a lone `-i` (before or after the
+/// group) starts interactive mode. Anywhere else those words are part of the task.
+fn parse_add(words: &[String]) -> Result<Command, String> {
+    let is_i = |w: &String| w == "-i" || w == "--interactive";
+    let (group, rest) = take_group(words)?;
+    match rest {
+        [i] if is_i(i) => return Ok(Command::AddInteractive { group }),
+        [i, tail @ ..] if is_i(i) && group.is_none() && !tail.is_empty() => {
+            if let Ok((Some(group), [])) = take_group(tail) {
+                return Ok(Command::AddInteractive { group: Some(group) });
             }
         }
-        [a, rest @ ..] if a == "done" => parse_done(rest),
-        [a, rest @ ..] if a == "skip" => parse_skip(rest),
-        _ => Err(format!(
-            "unknown arguments: {}\n{}",
-            args.join(" "),
-            usage()
-        )),
+        _ => {}
+    }
+    let text = rest.join(" ");
+    let text = text.trim();
+    if text.is_empty() {
+        Err("add needs some text\nusage: coach add [--group <path>] <text>".to_string())
+    } else {
+        Ok(Command::Add {
+            text: text.to_string(),
+            group,
+        })
+    }
+}
+
+fn parse_help(rest: &[String]) -> Result<Command, String> {
+    match rest {
+        [] => Ok(Command::Help(None)),
+        [word] => help::lookup(word)
+            .map(|doc| Command::Help(Some(doc.name)))
+            .ok_or_else(|| {
+                format!("unknown command {word:?}\nrun coach --help to see every command")
+            }),
+        _ => Err("help takes one command name\nusage: coach help [command]".to_string()),
     }
 }
 
@@ -136,7 +254,7 @@ fn parse_skip(args: &[String]) -> Result<Command, String> {
     let help = || {
         format!(
             "usage: coach skip <id> <reason>\nreasons:\n{}",
-            reasons_help()
+            help::skip_reasons_plain()
         )
     };
     match args {
@@ -152,63 +270,142 @@ fn parse_skip(args: &[String]) -> Result<Command, String> {
 }
 
 /// Runs a command that needs the store and returns the text to print.
-fn execute(command: Command, store: &Store) -> Result<String, String> {
+fn execute(command: Command, store: &Store, style: &Style) -> Result<String, String> {
     match command {
-        Command::Add(text) => {
-            let task = store.add(&text)?;
-            Ok(format!("added {}", task.id))
+        Command::Add { text, group } => {
+            let task = store.add(&text, group.as_deref())?;
+            Ok(format!("added {}", style.id(&task.id.to_string())))
         }
-        Command::List => {
-            let tasks = store.list()?;
-            if tasks.is_empty() {
-                return Ok("no tasks".to_string());
+        Command::Move { id, group } => {
+            store.set_group(id, group.as_deref())?;
+            Ok(match group {
+                Some(path) => format!("moved {} to {path}", style.id(&id.to_string())),
+                None => format!("moved {} out of its group", style.id(&id.to_string())),
+            })
+        }
+        Command::Groups { names: true } => {
+            let groups = store.groups()?;
+            Ok(groups
+                .into_iter()
+                .map(|(path, _)| path)
+                .collect::<Vec<_>>()
+                .join("\n"))
+        }
+        Command::Groups { names: false } => {
+            let groups = store.groups()?;
+            if groups.is_empty() {
+                return Ok("no groups yet\ntry: coach add --group work \"first task\"".to_string());
             }
-            let lines: Vec<String> = tasks
+            let lines: Vec<String> = groups
                 .iter()
-                .map(|t| format!("{}  {}", t.id, t.text))
+                .map(|(path, open)| format!("{path}  {}", style.meta(&format!("{open} open"))))
                 .collect();
             Ok(lines.join("\n"))
         }
         Command::Done { id, took } => {
             store.complete(id, took)?;
-            Ok(format!("done {id}"))
+            Ok(format!("done {}", style.id(&id.to_string())))
         }
         Command::Skip { id, reason } => {
             store.skip(id, reason)?;
-            Ok(format!("skipped {id}"))
+            Ok(format!("skipped {}", style.id(&id.to_string())))
         }
-        Command::Show(id) => show(store, id),
-        Command::Help | Command::Version | Command::Plan | Command::Morning | Command::Today => {
+        Command::Show(id) => show(store, id, style),
+        Command::Help(_)
+        | Command::Version
+        | Command::Plan { .. }
+        | Command::Morning
+        | Command::Today { .. }
+        | Command::AddInteractive { .. }
+        | Command::List { .. }
+        | Command::Completions(_) => {
             unreachable!("handled before execute")
         }
     }
 }
 
-fn show(store: &Store, id: i64) -> Result<String, String> {
+/// One row per open task: id, when it was added, its group (`-` for none), then the text.
+/// Grouped tasks come first by group path, then oldest first; ungrouped tasks come last.
+fn list_output(
+    store: &Store,
+    group: Option<&str>,
+    utc_offset_minutes: i32,
+    style: &Style,
+) -> Result<String, String> {
+    let tasks = store.list(group)?;
+    if tasks.is_empty() {
+        return Ok(match group {
+            Some(path) => format!("no tasks in {path}"),
+            None => "no tasks".to_string(),
+        });
+    }
+    let id_width = tasks
+        .iter()
+        .map(|t| t.id.to_string().len())
+        .max()
+        .unwrap_or(0);
+    let group_width = tasks
+        .iter()
+        .map(|t| t.group.as_deref().unwrap_or("-").len())
+        .max()
+        .unwrap_or(1);
+    let lines: Vec<String> = tasks
+        .iter()
+        .map(|t| {
+            let id = t.id.to_string();
+            let path = t.group.as_deref().unwrap_or("-");
+            format!(
+                "{}{}  {}  {}{}  {}",
+                style.id(&id),
+                " ".repeat(id_width - id.len()),
+                style.meta(&when::format(t.created_at, utc_offset_minutes)),
+                style.note(path),
+                " ".repeat(group_width - path.len()),
+                t.text
+            )
+        })
+        .collect();
+    Ok(lines.join("\n"))
+}
+
+fn show(store: &Store, id: i64, style: &Style) -> Result<String, String> {
     let task = store.get(id)?.ok_or_else(|| format!("no task {id}"))?;
+    let title = format!(
+        "{}  {}",
+        style.id(&id.to_string()),
+        style.heading(&task.text)
+    );
     let (Some(slot), Some(priority), Some(estimate)) =
         (task.slot, task.priority, task.estimate_min)
     else {
         return Ok(format!(
-            "{id}  {}\nnot planned yet (run coach plan)",
-            task.text
+            "{title}\n{}",
+            style.hint("not planned yet (run coach plan)")
         ));
     };
     let steps: Vec<String> = store
         .steps(id)?
         .iter()
         .enumerate()
-        .map(|(i, step)| format!("{}. {step}", i + 1))
+        .map(|(i, step)| format!("{} {step}", style.id(&format!("{}.", i + 1))))
         .collect();
     Ok(format!(
-        "{id}  {}\nslot: {}\npriority: P{priority}\nestimate: ~{estimate} min\n\n{}",
-        task.text,
+        "{title}\n{} {}\n{} P{priority}\n{} ~{estimate} min\n\n{}",
+        style.meta("slot:"),
         slot.as_str(),
+        style.meta("priority:"),
+        style.meta("estimate:"),
         steps.join("\n")
     ))
 }
 
-fn plan_command(config: &Config, store: &Store, key: Option<String>) -> Result<String, String> {
+fn plan_command(
+    config: &Config,
+    store: &Store,
+    key: Option<String>,
+    group: Option<&str>,
+    style: &Style,
+) -> Result<String, String> {
     match config.backend()? {
         Backend::Claude => {
             let mut planner =
@@ -219,7 +416,7 @@ fn plan_command(config: &Config, store: &Store, key: Option<String>) -> Result<S
             {
                 planner = planner.with_timeout(Duration::from_millis(ms));
             }
-            plan::run(store, &planner)
+            plan::run(store, &planner, group, style)
         }
         Backend::Api => {
             let key = key
@@ -227,15 +424,20 @@ fn plan_command(config: &Config, store: &Store, key: Option<String>) -> Result<S
                 .ok_or("set ANTHROPIC_API_KEY to use plan")?;
             let planner =
                 AnthropicPlanner::new(&config.api_url, &config.model, &config.effort, &key)?;
-            plan::run(store, &planner)
+            plan::run(store, &planner, group, style)
         }
     }
 }
 
-fn today_command(config: &Config, store: &Store) -> Result<String, String> {
+fn today_command(
+    config: &Config,
+    store: &Store,
+    group: Option<&str>,
+    style: &Style,
+) -> Result<String, String> {
     let settings = config.focus_settings()?;
-    let input = focus::gather(store, store::now_unix(), settings)?;
-    Ok(focus::render(&focus::pick(&input)))
+    let input = focus::gather(store, store::now_unix(), settings, group)?;
+    Ok(focus::render(&focus::pick(&input), style))
 }
 
 fn open() -> Result<(Config, Store), String> {
@@ -253,51 +455,144 @@ fn open() -> Result<(Config, Store), String> {
     Ok((config, store))
 }
 
-fn morning_command() -> ExitCode {
+fn morning_command(out: &Style, err: &Style) -> ExitCode {
     let result = open().map_err(MorningError::Failed).and_then(|(_, store)| {
-        morning::run(&store, &mut io::stdin().lock(), &mut io::stdout().lock())
+        morning::run(
+            &store,
+            &mut io::stdin().lock(),
+            &mut io::stdout().lock(),
+            out,
+        )
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(MorningError::Input(err)) => {
-            eprintln!("coach: {err}");
+        Err(MorningError::Input(message)) => {
+            print_error(err, &message);
             ExitCode::from(2)
         }
-        Err(MorningError::Failed(err)) => {
-            eprintln!("coach: {err}");
+        Err(MorningError::Failed(message)) => {
+            print_error(err, &message);
             ExitCode::FAILURE
         }
     }
+}
+
+fn add_interactive_command(group: Option<String>, out: &Style, err: &Style) -> ExitCode {
+    let result = open().and_then(|(_, store)| {
+        if io::stdin().is_terminal() {
+            interactive::run_terminal(&store, &mut io::stdout().lock(), out, group.as_deref())
+        } else {
+            interactive::run(
+                &store,
+                &mut io::stdin().lock(),
+                &mut io::stdout().lock(),
+                out,
+                false,
+                group.as_deref(),
+            )
+        }
+    });
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            print_error(err, &message);
+            ExitCode::FAILURE
+        }
+    }
+}
+fn print_error(style: &Style, message: &str) {
+    eprintln!("{} {message}", style.error("coach:"));
+}
+
+const COLOR_NEEDS_A_VALUE: &str = "--color needs auto, always or never";
+
+/// Pulls `--color WHEN` out of the arguments, before or after the command. Every word after
+/// `add` is task text, so a `--color` there stays part of the task.
+fn split_color(args: &[String]) -> Result<(ColorFlag, Vec<String>), String> {
+    let mut flag = ColorFlag::Auto;
+    let mut rest = Vec::new();
+    let mut command: Option<&str> = None;
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        let task_text = matches!(command, Some("add" | "a"));
+        let value = match word.as_str() {
+            "--color" if !task_text => Some(words.next().ok_or(COLOR_NEEDS_A_VALUE)?.as_str()),
+            other if !task_text => other.strip_prefix("--color="),
+            _ => None,
+        };
+        if let Some(value) = value {
+            flag = ColorFlag::parse(value)?;
+            continue;
+        }
+        if command.is_none() && !word.starts_with('-') {
+            command = Some(word);
+        }
+        rest.push(word.clone());
+    }
+    Ok((flag, rest))
 }
 
 fn main() -> ExitCode {
     // Opengrep's rust.lang.security.args warns that argv[0] can't be trusted; it is skipped
     // here and no argument is used for a security decision.
     let args: Vec<String> = std::env::args().skip(1).collect(); // nosemgrep
-    let command = match parse(&args) {
-        Ok(command) => command,
-        Err(err) => {
-            eprintln!("{err}");
+    let env = Env::from_process();
+    let err_tty = io::stderr().is_terminal();
+    let (flag, args) = match split_color(&args) {
+        Ok(split) => split,
+        Err(message) => {
+            eprintln!("{message}");
             return ExitCode::from(2);
         }
     };
+    let out_style = Style::new(decide(flag, io::stdout().is_terminal(), &env));
+    let err_style = Style::new(decide(flag, err_tty, &env));
+    let command = match parse(&args) {
+        Ok(command) => command,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::from(2);
+        }
+    };
+    let style = &out_style;
     let result = match command {
-        Command::Help => Ok(usage()),
+        Command::Help(None) => Ok(help::guide(style)),
+        Command::Help(Some(name)) => {
+            help::command_help(name, style).ok_or_else(|| format!("no help for {name}"))
+        }
         Command::Version => Ok(format!("coach {}", env!("CARGO_PKG_VERSION"))),
-        Command::Plan => open().and_then(|(config, store)| {
-            plan_command(&config, &store, std::env::var("ANTHROPIC_API_KEY").ok())
+        Command::Completions(shell) => completions::script(&shell)
+            .map(|text| text.trim_end().to_string())
+            .ok_or_else(|| format!("no completions for {shell}")),
+        Command::Plan { group } => open().and_then(|(config, store)| {
+            plan_command(
+                &config,
+                &store,
+                std::env::var("ANTHROPIC_API_KEY").ok(),
+                group.as_deref(),
+                style,
+            )
         }),
-        Command::Morning => return morning_command(),
-        Command::Today => open().and_then(|(config, store)| today_command(&config, &store)),
-        command => open().and_then(|(_, store)| execute(command, &store)),
+        Command::Morning => return morning_command(&out_style, &err_style),
+        Command::AddInteractive { group } => {
+            return add_interactive_command(group, &out_style, &err_style);
+        }
+        Command::List { group } => open().and_then(|(config, store)| {
+            // A bad focus setting is reported by `today`; list falls back to UTC.
+            let offset = config.focus_settings().map_or(0, |s| s.utc_offset_minutes);
+            list_output(&store, group.as_deref(), offset, style)
+        }),
+        Command::Today { group } => open()
+            .and_then(|(config, store)| today_command(&config, &store, group.as_deref(), style)),
+        command => open().and_then(|(_, store)| execute(command, &store, style)),
     };
     match result {
         Ok(out) => {
             println!("{out}");
             ExitCode::SUCCESS
         }
-        Err(err) => {
-            eprintln!("coach: {err}");
+        Err(message) => {
+            print_error(&err_style, &message);
             ExitCode::FAILURE
         }
     }
@@ -306,6 +601,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -321,8 +617,10 @@ mod tests {
     fn version_and_help_parse() {
         assert_eq!(parse(&args(&["--version"])), Ok(Command::Version));
         assert_eq!(parse(&args(&["-V"])), Ok(Command::Version));
-        assert_eq!(parse(&[]), Ok(Command::Help));
-        assert_eq!(parse(&args(&["--help"])), Ok(Command::Help));
+        assert_eq!(parse(&[]), Ok(Command::Help(None)));
+        assert_eq!(parse(&args(&["--help"])), Ok(Command::Help(None)));
+        assert_eq!(parse(&args(&["-h"])), Ok(Command::Help(None)));
+        assert_eq!(parse(&args(&["help"])), Ok(Command::Help(None)));
     }
 
     #[test]
@@ -333,7 +631,7 @@ mod tests {
 
     #[test]
     fn today_parses_and_takes_no_arguments() {
-        assert_eq!(parse(&args(&["today"])), Ok(Command::Today));
+        assert_eq!(parse(&args(&["today"])), Ok(Command::Today { group: None }));
         assert!(parse(&args(&["today", "extra"])).is_err());
     }
 
@@ -341,11 +639,38 @@ mod tests {
     fn add_joins_remaining_args_and_trims() {
         assert_eq!(
             parse(&args(&["add", "buy", "milk"])),
-            Ok(Command::Add("buy milk".into()))
+            Ok(Command::Add {
+                text: "buy milk".into(),
+                group: None
+            })
         );
         assert_eq!(
             parse(&args(&["a", "  call mum "])),
-            Ok(Command::Add("call mum".into()))
+            Ok(Command::Add {
+                text: "call mum".into(),
+                group: None
+            })
+        );
+    }
+
+    #[test]
+    fn add_dash_i_alone_is_interactive_but_inside_a_task_it_is_text() {
+        for flag in ["-i", "--interactive"] {
+            assert_eq!(
+                parse(&args(&["add", flag])),
+                Ok(Command::AddInteractive { group: None })
+            );
+            assert_eq!(
+                parse(&args(&["a", flag])),
+                Ok(Command::AddInteractive { group: None })
+            );
+        }
+        assert_eq!(
+            parse(&args(&["add", "-i", "later"])),
+            Ok(Command::Add {
+                text: "-i later".into(),
+                group: None
+            })
         );
     }
 
@@ -362,7 +687,10 @@ mod tests {
     #[test]
     fn unknown_arguments_are_an_error() {
         let err = parse(&args(&["--bogus"])).unwrap_err();
-        assert!(err.starts_with("unknown arguments: --bogus"));
+        assert!(err.starts_with("unknown option \"--bogus\""), "{err}");
+        let err = parse(&args(&["frobnicate"])).unwrap_err();
+        assert!(err.starts_with("unknown command \"frobnicate\""), "{err}");
+        assert!(err.contains("coach --help"), "{err}");
         assert!(parse(&args(&["list", "extra"])).is_err());
     }
 
@@ -422,7 +750,15 @@ mod tests {
     fn done_and_skip_leave_the_list_and_cannot_be_repeated() {
         let (store, dir) = temp_store("close");
         for text in ["a", "b", "c"] {
-            execute(Command::Add(text.into()), &store).unwrap();
+            execute(
+                Command::Add {
+                    text: text.into(),
+                    group: None,
+                },
+                &store,
+                &Style::PLAIN,
+            )
+            .unwrap();
         }
         let done = Command::Done {
             id: 1,
@@ -432,10 +768,17 @@ mod tests {
             id: 2,
             reason: SkipReason::Frozen,
         };
-        assert_eq!(execute(done, &store), Ok("done 1".to_string()));
-        assert_eq!(execute(skip, &store), Ok("skipped 2".to_string()));
-        assert_eq!(execute(Command::List, &store), Ok("3  c".to_string()));
-        let again = execute(Command::Done { id: 1, took: None }, &store);
+        assert_eq!(
+            execute(done, &store, &Style::PLAIN),
+            Ok("done 1".to_string())
+        );
+        assert_eq!(
+            execute(skip, &store, &Style::PLAIN),
+            Ok("skipped 2".to_string())
+        );
+        let left = list_output(&store, None, 0, &Style::PLAIN).unwrap();
+        assert_eq!(rows(&left), ["3 - c"]);
+        let again = execute(Command::Done { id: 1, took: None }, &store, &Style::PLAIN);
         assert_eq!(again, Err("no open task 1".to_string()));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -443,12 +786,310 @@ mod tests {
     #[test]
     fn list_reports_empty_store_then_tasks_in_order() {
         let (store, dir) = temp_store("list");
-        assert_eq!(execute(Command::List, &store), Ok("no tasks".to_string()));
-        execute(Command::Add("buy milk".into()), &store).unwrap();
-        execute(Command::Add("call mum".into()), &store).unwrap();
         assert_eq!(
-            execute(Command::List, &store),
-            Ok("1  buy milk\n2  call mum".to_string())
+            list_output(&store, None, 0, &Style::PLAIN),
+            Ok("no tasks".to_string())
+        );
+        execute(
+            Command::Add {
+                text: "buy milk".into(),
+                group: None,
+            },
+            &store,
+            &Style::PLAIN,
+        )
+        .unwrap();
+        execute(
+            Command::Add {
+                text: "call mum".into(),
+                group: None,
+            },
+            &store,
+            &Style::PLAIN,
+        )
+        .unwrap();
+        let out = list_output(&store, None, 0, &Style::PLAIN).unwrap();
+        assert_eq!(rows(&out), ["1 - buy milk", "2 - call mum"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Reduces list rows to `id group text`, dropping the time the task was added.
+    fn rows(out: &str) -> Vec<String> {
+        out.lines()
+            .map(|line| {
+                let w: Vec<&str> = line.split_whitespace().collect();
+                format!("{} {} {}", w[0], w[5], w[6..].join(" "))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn list_rows_show_id_time_group_and_text_grouped_first_then_oldest() {
+        let (store, dir) = temp_store("list-rows");
+        for (text, group) in [
+            ("loose", None),
+            ("later work", Some("work/project-1")),
+            ("personal one", Some("personal")),
+            ("first work", Some("work/project-1")),
+        ] {
+            store.add(text, group).unwrap();
+        }
+        let out = list_output(&store, None, 0, &Style::PLAIN).unwrap();
+        assert_eq!(
+            rows(&out),
+            [
+                "3 personal personal one",
+                "2 work/project-1 later work",
+                "4 work/project-1 first work",
+                "1 - loose",
+            ]
+        );
+        let first = out.lines().next().unwrap();
+        let shape = |c: char, i: usize| {
+            first
+                .split_whitespace()
+                .nth(i)
+                .is_some_and(|w| w.contains(c))
+        };
+        assert!(shape(':', 4), "{first}");
+        assert!(
+            first.starts_with("3  ") && first.contains("  personal      "),
+            "columns line up: {first:?}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn list_colours_the_id_time_and_group_without_changing_the_text() {
+        let (store, dir) = temp_store("list-colour");
+        store.add("buy milk", Some("work")).unwrap();
+        let coloured = list_output(&store, None, 0, &Style::new(true)).unwrap();
+        let plain = list_output(&store, None, 0, &Style::PLAIN).unwrap();
+        assert!(coloured.starts_with("\x1b[1;33m1\x1b[0m  "), "{coloured:?}");
+        assert_eq!(style::strip_ansi(&coloured), plain);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Splits an example line the way a shell would, enough for plain and double-quoted words.
+    fn shell_words(line: &str) -> Vec<String> {
+        let mut words = Vec::new();
+        let mut word = String::new();
+        let (mut quoted, mut started) = (false, false);
+        for c in line.chars() {
+            match c {
+                '"' => {
+                    quoted = !quoted;
+                    started = true;
+                }
+                ' ' if !quoted => {
+                    if started {
+                        words.push(std::mem::take(&mut word));
+                    }
+                    started = false;
+                }
+                c => {
+                    word.push(c);
+                    started = true;
+                }
+            }
+        }
+        if started {
+            words.push(word);
+        }
+        words
+    }
+
+    #[test]
+    fn every_documented_command_parses_and_every_example_is_runnable() {
+        for doc in &help::COMMANDS {
+            for example in doc.examples {
+                let words = shell_words(example);
+                assert_eq!(words[0], "coach", "{example}");
+                let result = split_color(&words[1..]).and_then(|(_, rest)| parse(&rest));
+                assert!(result.is_ok(), "{example}: {result:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_command_has_help_by_flag_and_by_the_help_command() {
+        for doc in &help::COMMANDS {
+            let want = Ok(Command::Help(Some(doc.name)));
+            for form in [
+                vec![doc.name, "--help"],
+                vec![doc.name, "-h"],
+                vec!["help", doc.name],
+            ] {
+                assert_eq!(parse(&args(&form)), want, "{form:?}");
+            }
+        }
+        assert_eq!(
+            parse(&args(&["a", "--help"])),
+            Ok(Command::Help(Some("add")))
+        );
+        assert_eq!(
+            parse(&args(&["done", "3", "--help"])),
+            Ok(Command::Help(Some("done")))
+        );
+    }
+
+    #[test]
+    fn add_keeps_help_looking_words_that_are_part_of_a_task() {
+        assert_eq!(
+            parse(&args(&["add", "explain", "--help", "to", "Sam"])),
+            Ok(Command::Add {
+                text: "explain --help to Sam".into(),
+                group: None
+            })
+        );
+    }
+
+    #[test]
+    fn help_for_an_unknown_command_or_with_extra_words_is_a_usage_error() {
+        let err = parse(&args(&["help", "nope"])).unwrap_err();
+        assert!(err.contains("unknown command") && err.contains("coach --help"));
+        assert!(parse(&args(&["help", "add", "list"])).is_err());
+    }
+
+    fn split(list: &[&str]) -> Result<(ColorFlag, Vec<String>), String> {
+        split_color(&args(list))
+    }
+
+    #[test]
+    fn color_is_taken_out_before_or_after_the_command() {
+        let list = args(&["list"]);
+        for form in [
+            &["--color", "always", "list"][..],
+            &["list", "--color", "always"],
+            &["--color=always", "list"],
+            &["list", "--color=always"],
+        ] {
+            assert_eq!(
+                split(form),
+                Ok((ColorFlag::Always, list.clone())),
+                "{form:?}"
+            );
+        }
+        assert_eq!(split(&["list"]), Ok((ColorFlag::Auto, list.clone())));
+        assert_eq!(
+            split(&["--color", "never", "done", "3", "--took", "5"]),
+            Ok((ColorFlag::Never, args(&["done", "3", "--took", "5"])))
+        );
+        assert_eq!(
+            split(&["--color", "never"]),
+            Ok((ColorFlag::Never, Vec::new()))
+        );
+    }
+
+    #[test]
+    fn words_after_add_are_task_text_even_when_they_look_like_the_flag() {
+        assert_eq!(
+            split(&["add", "paint", "--color", "red"]),
+            Ok((ColorFlag::Auto, args(&["add", "paint", "--color", "red"])))
+        );
+        assert_eq!(
+            split(&["--color", "never", "a", "x", "--color=always"]),
+            Ok((ColorFlag::Never, args(&["a", "x", "--color=always"])))
+        );
+    }
+
+    #[test]
+    fn a_missing_or_bad_color_value_is_a_usage_error() {
+        let err = split(&["list", "--color"]).unwrap_err();
+        assert!(err.contains("auto, always or never"), "{err}");
+        let err = split(&["--color", "red", "list"]).unwrap_err();
+        assert!(
+            err.contains("auto, always or never") && err.contains("red"),
+            "{err}"
+        );
+        assert!(split(&["--color=", "list"]).is_err());
+    }
+
+    fn planned_store(name: &str) -> (Store, PathBuf) {
+        let (store, dir) = temp_store(name);
+        execute(
+            Command::Add {
+                text: "buy milk".into(),
+                group: None,
+            },
+            &store,
+            &Style::PLAIN,
+        )
+        .unwrap();
+        store
+            .save_plans(&[store::PlannedTask {
+                id: 1,
+                priority: 2,
+                slot: store::Slot::Work,
+                estimate_min: 15,
+                steps: vec!["find the bag".into(), "walk to the shop".into()],
+            }])
+            .unwrap();
+        (store, dir)
+    }
+
+    #[test]
+    fn colour_marks_ids_and_show_labels_and_changes_no_text() {
+        let on = Style::new(true);
+        let (store, dir) = planned_store("colour-show");
+        let cases = [
+            (Command::Show(1), true),
+            (Command::Done { id: 1, took: None }, false),
+        ];
+        let want = [
+            "\x1b[1;33m1\x1b[0m  \x1b[1;36mbuy milk\x1b[0m\n\
+\x1b[2;34mslot:\x1b[0m work\n\
+\x1b[2;34mpriority:\x1b[0m P2\n\
+\x1b[2;34mestimate:\x1b[0m ~15 min\n\n\
+\x1b[1;33m1.\x1b[0m find the bag\n\
+\x1b[1;33m2.\x1b[0m walk to the shop",
+            "done \x1b[1;33m1\x1b[0m",
+        ];
+        for ((command, _), want) in cases.into_iter().zip(want) {
+            let name = format!("{command:?}");
+            let coloured = execute(command, &store, &on).unwrap();
+            assert_eq!(coloured, want, "{name}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn colour_never_changes_the_text_of_any_stored_command() {
+        let on = Style::new(true);
+        let command = |name: &str| match name {
+            "add" => Command::Add {
+                text: "new".into(),
+                group: None,
+            },
+            "show" => Command::Show(1),
+            _ => Command::Skip {
+                id: 1,
+                reason: SkipReason::Frozen,
+            },
+        };
+        for name in ["add", "show", "skip"] {
+            let (a, dir_a) = planned_store(&format!("eq-a-{name}"));
+            let (b, dir_b) = planned_store(&format!("eq-b-{name}"));
+            let coloured = execute(command(name), &a, &on).unwrap();
+            let plain = execute(command(name), &b, &Style::PLAIN).unwrap();
+            assert_eq!(style::strip_ansi(&coloured), plain, "{name}");
+            std::fs::remove_dir_all(dir_a).unwrap();
+            std::fs::remove_dir_all(dir_b).unwrap();
+        }
+        let (store, dir) = temp_store("eq-unplanned");
+        execute(
+            Command::Add {
+                text: "x".into(),
+                group: None,
+            },
+            &store,
+            &on,
+        )
+        .unwrap();
+        let text = execute(Command::Show(1), &store, &on).unwrap();
+        assert_eq!(
+            style::strip_ansi(&text),
+            "1  x\nnot planned yet (run coach plan)"
         );
         std::fs::remove_dir_all(dir).unwrap();
     }
