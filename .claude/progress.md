@@ -31,7 +31,15 @@ still to come from the owner.
   the `claude` CLI headless (`claude -p`), which uses the login. Config `backend: claude|api`, default `claude`.
   The API backend stays as an option (ADR 0004 stands; new ADR 0006 adds the CLI backend).
 
+- 2026-12-18 groups (owner answers): group = slash path string on the task, not a separate table; auto-created on first use;
+  ungrouped stays valid; regrouping later via `coach move`; `--group X` filters include sub-groups; scope list, today and plan;
+  `add --group` sets the session group and inline `@path text` in `add -i` overrides it per line (my choice of `@`: a leading
+  `/` would collide with tasks like "/etc fix"); paths lowercased, trimmed, no empty segments. Tab completion wanted in
+  add -i and for --group in shells.
+
 ## Open questions
+- groups: tab completion inside `add -i` needs a line editor (rustyline crate: new dependency, needs a reason and
+  `cargo deny check`; stdlib cannot do it). OK to add it, or ship groups first and do completion after?
 
 - What does coach do? (README one-liner and Cargo.toml description.) Draft from the brief:
   "An ADHD-friendly task capture and daily-focus coach for the terminal."
@@ -256,3 +264,36 @@ scores, and ask one question: what helped?
   Gotchas: login failure arrives as exit 0 + is_error true (handled); hidden env var
   COACH_INTERNAL_CLAUDE_TIMEOUT_MS is test-only; timeout kills only the direct child.
   Next: owner runs `coach plan` on real tasks; then weekly-review after about a week of use.
+- 2026-12-11 cli-polish: 16-colour output via style roles (`--color auto|always|never`, NO_COLOR, CLICOLOR_FORCE;
+  plain output byte-identical when off), full help guide (`--help`, per-command help, drift tests), `make install`
+  (cargo install to ~/.cargo/bin). Installed: `which coach` = ~/.cargo/bin/coach. 182 unit + 60 integration tests;
+  make check exit 0 on main. Gotchas: meta colour is dim blue (2;34), may be faint on dark themes (one line in
+  src/style.rs); after `add`, --color must come before the command; rerun `make install` after code changes.
+  Next: owner uses it for a week, then weekly-review.
+- 2026-12-18 add-interactive: `coach add -i` / `--interactive` (new src/interactive.rs): one task per line, blank line or
+  Ctrl-D ends, prompts only when stdin is a terminal so piped input works in scripts. Lone -i only; `add -i later` stays text.
+  187 unit + 61 integration tests; make check exit 0 on main. Gotchas: make check fails if ANTHROPIC_CUSTOM_HEADERS is set in
+  the shell (existing test claude_runs_in_an_empty_folder... expects it unset; run `env -u ANTHROPIC_CUSTOM_HEADERS make check`).
+  Next: groups (folder-style buckets), design questions pending.
+- 2026-12-18 groups (step 1 of 2): schema v6 `tasks.grp`; `add --group|-g`, `@path text` lines in `add -i`, `move <id> <group|none>`,
+  `groups`, `--group` on list/plan/today (sub-groups included); ADR 0007. 193 unit + 64 integration tests; make check exit 0.
+  Feature `groups` stays passes:false until tab completion lands (its description includes it; not edited). Gotchas:
+  a bare `@path` line in add -i prints an error and saves nothing; `--group` must come before task text; a typo makes a new group.
+  Next: rustyline (owner approved) for Tab completion of group names in add -i, then shell completions for --group.
+- 2026-12-18 groups (step 2 of 2): Tab completion. `add -i` at a terminal uses rustyline (default features off; ADR 0008,
+  deny.toml allows BSL-1.0) and completes `@group`; piped input keeps the plain reader. `coach completions bash|zsh|fish`
+  and `coach groups --names` give shell completion for --group/-g and `move <id>`. 198 unit + 65 integration tests;
+  make check exit 0. `groups` marked passing. Gotchas: the editor itself is untested in CI (completion logic is a pure
+  function; terminal path checked once by hand in a pty); Ctrl-C and Ctrl-D both finish the session; zsh script only
+  syntax-checked, bash completion checked by calling it; run `make install` to get the new binary.
+- 2026-12-18 list-columns: `coach list` rows are `id  Fri 18 Dec 12:02  group  text` (new src/when.rs, no date crate),
+  ordered by group path, then created_at, ungrouped last (shown as `-`). `Task` gained `group`. Time uses config
+  `utc_offset_minutes` (default 0 = UTC, so set it for local time); a bad focus setting makes list fall back to UTC
+  instead of failing. Integration tests normalise rows (drop the time) via a `rows` helper. 203 unit + 66 integration tests;
+  make check exit 0. Decision: list no longer goes through `execute`; it uses `list_output`.
+- 2026-12-18 audit-fixes: README/help/CHANGELOG checked against code and brought up to date (groups, add -i, list
+  columns, completions, utc_offset_minutes now also drives list times, burnout wording). `plan`'s claude child now loses
+  every `ANTHROPIC_*` variable (ADR 0009, supersedes the "keep the rest" part of ADR 0006); the env test no longer depends
+  on the shell, so plain `make check` passes even with ANTHROPIC_CUSTOM_HEADERS set. Still open: weekly-review; repo-setup
+  still passes:false though its acceptance exits 0 (not flipped); focus-picker description says Claude words suggestions
+  but a fixed table does; plan untested against the live API; Linux release build unseen.

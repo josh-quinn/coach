@@ -22,8 +22,23 @@ fn coach(root: &Path, args: &[&str]) -> Output {
         .env_remove("JQ_TOOLS_CONFIG")
         .env_remove("ANTHROPIC_API_KEY")
         .env("HOME", root.join("home"))
+        .env_remove("NO_COLOR")
+        .env_remove("CLICOLOR_FORCE")
         .output()
         .unwrap()
+}
+
+/// `coach list` output reduced to `id group text` rows, without the time each task was added.
+fn rows(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            let w: Vec<&str> = line.split_whitespace().collect();
+            if w.len() < 7 {
+                return format!("{line}\n");
+            }
+            format!("{} {} {}\n", w[0], w[5], w[6..].join(" "))
+        })
+        .collect()
 }
 
 fn stdout(out: &Output) -> String {
@@ -42,7 +57,7 @@ fn add_then_list_shows_tasks_in_order_and_first_run_creates_config() {
     assert!(coach(&root, &["add", "call mum"]).status.success());
     let list = coach(&root, &["list"]);
     assert!(list.status.success());
-    assert_eq!(stdout(&list), "1  buy milk\n2  call mum\n");
+    assert_eq!(rows(&stdout(&list)), "1 - buy milk\n2 - call mum\n");
     assert!(db.exists());
     fs::remove_dir_all(root).unwrap();
 }
@@ -111,7 +126,7 @@ fn done_and_skip_remove_tasks_from_list_and_store_minutes_and_reason() {
         (skip.status.code(), stdout(&skip)),
         (Some(0), "skipped 2\n".into())
     );
-    assert_eq!(stdout(&coach(&root, &["list"])), "3  three\n");
+    assert_eq!(rows(&stdout(&coach(&root, &["list"]))), "3 - three\n");
     assert_eq!(stored(&root, 1), ("done".into(), Some(25), None));
     assert_eq!(
         stored(&root, 2),
@@ -340,6 +355,8 @@ fn coach_with_key(root: &Path, args: &[&str]) -> Output {
         .env_remove("JQ_TOOLS_CONFIG")
         .env("ANTHROPIC_API_KEY", KEY)
         .env("HOME", root.join("home"))
+        .env_remove("NO_COLOR")
+        .env_remove("CLICOLOR_FORCE")
         .output()
         .unwrap()
 }
@@ -368,8 +385,8 @@ fn plan_stores_results_show_prints_steps_and_a_second_plan_has_nothing_to_do() {
         "2  two\nslot: weekend\npriority: P3\nestimate: ~20 min\n\n1. open task 2\n2. do the first part\n3. do the rest\n"
     );
     assert_eq!(
-        stdout(&coach(&root, &["list"])),
-        "1  one\n2  two\n3  three\n"
+        rows(&stdout(&coach(&root, &["list"]))),
+        "1 - one\n2 - two\n3 - three\n"
     );
 
     let again = coach_with_key(&root, &["plan"]);
@@ -480,6 +497,8 @@ fn a_missing_key_exits_1_before_any_connection() {
         .env("TOOLS_CONFIG", &root)
         .env("ANTHROPIC_API_KEY", "")
         .env("HOME", root.join("home"))
+        .env_remove("NO_COLOR")
+        .env_remove("CLICOLOR_FORCE")
         .output()
         .unwrap();
     assert_eq!(empty.status.code(), Some(1));
@@ -522,10 +541,13 @@ fn capture_list_done_and_skip_work_offline_with_no_key_and_an_unreachable_api() 
     assert!(coach(&root, &["add", "a"]).status.success());
     assert!(coach(&root, &["add", "b"]).status.success());
     assert!(coach(&root, &["add", "c"]).status.success());
-    assert_eq!(stdout(&coach(&root, &["list"])), "1  a\n2  b\n3  c\n");
+    assert_eq!(
+        rows(&stdout(&coach(&root, &["list"]))),
+        "1 - a\n2 - b\n3 - c\n"
+    );
     assert!(coach(&root, &["done", "1"]).status.success());
     assert!(coach(&root, &["skip", "2", "other"]).status.success());
-    assert_eq!(stdout(&coach(&root, &["list"])), "3  c\n");
+    assert_eq!(rows(&stdout(&coach(&root, &["list"]))), "3 - c\n");
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -571,6 +593,8 @@ fn coach_with_input(root: &Path, args: &[&str], input: &str) -> Output {
         .env_remove("JQ_TOOLS_CONFIG")
         .env_remove("ANTHROPIC_API_KEY")
         .env("HOME", root.join("home"))
+        .env_remove("NO_COLOR")
+        .env_remove("CLICOLOR_FORCE")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -677,8 +701,8 @@ fn morning_needs_no_network_and_leaves_add_and_list_working() {
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(coach(&root, &["add", "call mum"]).status.success());
     assert_eq!(
-        stdout(&coach(&root, &["list"])),
-        "1  buy milk\n2  call mum\n"
+        rows(&stdout(&coach(&root, &["list"]))),
+        "1 - buy milk\n2 - call mum\n"
     );
     assert_eq!(checkins(&root).len(), 1);
     fs::remove_dir_all(root).unwrap();
@@ -919,11 +943,11 @@ fn the_focus_count_and_offset_settings_are_used() {
 }
 
 #[test]
-fn today_takes_no_arguments_and_help_lists_it() {
+fn today_takes_only_a_group_and_help_lists_it() {
     let root = temp_dir("today-args");
     assert_eq!(coach(&root, &["today", "extra"]).status.code(), Some(2));
     let help = stdout(&coach(&root, &["--help"]));
-    assert!(help.contains("  today  "), "{help}");
+    assert!(help.contains("  today "), "{help}");
     assert!(help.contains("Every other command"), "{help}");
     fs::remove_dir_all(root).unwrap();
 }
@@ -987,6 +1011,8 @@ fn coach_claude(root: &Path, args: &[&str]) -> Output {
         .env("ANTHROPIC_AUTH_TOKEN", "token-secret")
         .env("ANTHROPIC_BASE_URL", "http://127.0.0.1:1")
         .env("HOME", root.join("home"))
+        .env_remove("NO_COLOR")
+        .env_remove("CLICOLOR_FORCE")
         .output()
         .unwrap()
 }
@@ -1165,6 +1191,8 @@ fn a_claude_that_outlives_the_timeout_is_killed() {
         .env("TOOLS_CONFIG", &root)
         .env("COACH_INTERNAL_CLAUDE_TIMEOUT_MS", "300")
         .env("HOME", root.join("home"))
+        .env_remove("NO_COLOR")
+        .env_remove("CLICOLOR_FORCE")
         .output()
         .unwrap();
     assert!(started.elapsed() < Duration::from_secs(10));
@@ -1205,8 +1233,8 @@ fn an_invalid_backend_stops_plan_only() {
         stderr(&out)
     );
     assert_eq!(
-        stdout(&coach(&root, &["list"])),
-        "1  one\n2  two\n3  three\n"
+        rows(&stdout(&coach(&root, &["list"]))),
+        "1 - one\n2 - two\n3 - three\n"
     );
     fs::remove_dir_all(root).unwrap();
 }
@@ -1219,5 +1247,469 @@ fn the_help_text_says_plan_uses_the_claude_login_by_default() {
         help.contains("Claude login") && help.contains("backend: api"),
         "{help}"
     );
+    fs::remove_dir_all(root).unwrap();
+}
+
+const COMMANDS: [&str; 9] = [
+    "add", "list", "plan", "show", "done", "skip", "morning", "today", "help",
+];
+
+#[test]
+fn no_arguments_and_every_help_spelling_print_the_same_full_guide() {
+    let root = temp_dir("guide");
+    let guide = stdout(&coach(&root, &["--help"]));
+    for args in [&[][..], &["-h"], &["help"]] {
+        let out = coach(&root, args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}");
+        assert_eq!(stdout(&out), guide, "{args:?}");
+    }
+    for title in [
+        "NAME",
+        "USAGE",
+        "COMMANDS",
+        "OPTIONS",
+        "A TYPICAL DAY",
+        "EXAMPLES",
+        "SKIP REASONS",
+        "CONFIGURATION",
+        "ENVIRONMENT",
+        "FILES",
+        "PRIVACY",
+        "EXIT CODES",
+    ] {
+        assert!(guide.contains(&format!("\n{title}\n")) || guide.starts_with(title));
+    }
+    assert!(guide.lines().all(|l| l.chars().count() <= 80));
+    assert!(!root.join("coach").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn the_guide_names_every_command_and_every_command_has_its_own_help() {
+    let root = temp_dir("cmdhelp");
+    let guide = stdout(&coach(&root, &["--help"]));
+    for name in COMMANDS {
+        assert!(
+            guide.contains(&format!("\n  {name}")),
+            "{name} not in guide"
+        );
+        for args in [vec![name, "--help"], vec![name, "-h"], vec!["help", name]] {
+            let out = coach(&root, &args);
+            assert_eq!(out.status.code(), Some(0), "{args:?}");
+            let text = stdout(&out);
+            assert!(text.contains(&format!("usage: coach {name}")), "{text}");
+            assert!(text.starts_with(&format!("coach {name} - ")), "{text}");
+            assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
+        }
+    }
+    let skip = stdout(&coach(&root, &["skip", "--help"]));
+    for reason in [
+        "frozen",
+        "cant-start",
+        "distracted",
+        "low-energy",
+        "no-time",
+    ] {
+        assert!(skip.contains(reason), "{skip}");
+    }
+    assert!(stdout(&coach(&root, &["a", "--help"])).starts_with("coach add - "));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn the_guide_lists_every_config_key_the_default_file_writes() {
+    let root = temp_dir("keys");
+    let guide = stdout(&coach(&root, &["--help"]));
+    assert!(stdout(&coach(&root, &["list"])).contains("no tasks"));
+    let file = fs::read_to_string(root.join("coach/config.yaml")).unwrap();
+    let keys: Vec<&str> = file
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split(':').next())
+        .collect();
+    assert_eq!(keys.len(), 8, "{file}");
+    for key in keys {
+        assert!(
+            guide.contains(&format!("\n  {key}\n")),
+            "{key} not in guide"
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn an_unknown_command_exits_2_with_a_short_hint() {
+    let root = temp_dir("unknown");
+    for args in [&["frobnicate"][..], &["help", "frobnicate"], &["--bogus"]] {
+        let out = coach(&root, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(stdout(&out).is_empty());
+        let err = stderr(&out);
+        assert!(err.contains("coach --help"), "{err}");
+        assert!(err.lines().count() <= 2, "{err}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            for end in chars.by_ref() {
+                if end == 'm' {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn coach_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_coach"));
+    command
+        .args(args)
+        .env("TOOLS_CONFIG", root)
+        .env_remove("JQ_TOOLS_CONFIG")
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("NO_COLOR")
+        .env_remove("CLICOLOR_FORCE")
+        .env("HOME", root.join("home"));
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    command.output().unwrap()
+}
+
+/// Runs one realistic session and returns each command's stdout, with `--color` set or not.
+fn session(name: &str, color: Option<&str>) -> Vec<String> {
+    let root = temp_dir(name);
+    let fake = FakeClaude::new(&root, &envelope_for(&plans_for(&[1, 2, 3])), 0);
+    configure(&root, &format!("claude_command: {}\n", fake.command()));
+    let with = |args: &[&str]| -> Vec<String> {
+        let mut all: Vec<String> = Vec::new();
+        if let Some(color) = color {
+            all.extend(["--color".to_string(), color.to_string()]);
+        }
+        all.extend(args.iter().map(|a| a.to_string()));
+        all
+    };
+    let run = |args: &[&str]| {
+        let all = with(args);
+        let all: Vec<&str> = all.iter().map(String::as_str).collect();
+        let out = coach(&root, &all);
+        assert!(out.status.success(), "{all:?}: {}", stderr(&out));
+        stdout(&out)
+    };
+    let mut seen = Vec::new();
+    for text in ["one", "two", "three"] {
+        seen.push(run(&["add", text]));
+    }
+    seen.push(run(&["list"]));
+    seen.push(run(&["show", "1"]));
+    seen.push(run(&["plan"]));
+    seen.push(run(&["show", "2"]));
+    seen.push(run(&["today"]));
+    let all = with(&["morning"]);
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    let answers = coach_with_input(&root, &all, "x\n2\n2\n3\nrough\ny\nn\n\n\n\n");
+    assert!(answers.status.success(), "{}", stderr(&answers));
+    seen.push(stdout(&answers));
+    seen.push(run(&["today"]));
+    seen.push(run(&["done", "1", "--took", "5"]));
+    seen.push(run(&["skip", "2", "frozen"]));
+    seen.push(run(&["list"]));
+    seen.push(run(&["--help"]));
+    seen.push(run(&["skip", "--help"]));
+    fs::remove_dir_all(root).unwrap();
+    seen
+}
+
+#[test]
+fn colour_always_adds_codes_and_nothing_else_for_every_command() {
+    let plain = session("colour-plain", None);
+    let coloured = session("colour-on", Some("always"));
+    assert_eq!(plain.len(), coloured.len());
+    for (i, (p, c)) in plain.iter().zip(&coloured).enumerate() {
+        assert!(!p.contains('\x1b'), "step {i} plain has codes: {p:?}");
+        assert!(c.contains('\x1b'), "step {i} has no colour: {c:?}");
+        assert_eq!(strip_ansi(c), *p, "step {i}");
+    }
+}
+
+#[test]
+fn colour_never_and_the_default_in_a_pipe_add_no_codes() {
+    let plain = session("colour-default", None);
+    let never = session("colour-never", Some("never"));
+    let auto = session("colour-auto", Some("auto"));
+    assert_eq!(plain, never);
+    assert_eq!(plain, auto);
+}
+
+#[test]
+fn the_flag_works_after_the_command_and_with_an_equals_sign() {
+    let root = temp_dir("flag-forms");
+    add_three(&root);
+    let plain = stdout(&coach(&root, &["list"]));
+    for args in [
+        &["list", "--color", "always"][..],
+        &["--color=always", "list"],
+        &["list", "--color=always"],
+    ] {
+        let out = coach(&root, args);
+        assert!(stdout(&out).contains('\x1b'), "{args:?}");
+        assert_eq!(strip_ansi(&stdout(&out)), plain, "{args:?}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_task_called_color_is_still_a_task() {
+    let root = temp_dir("flag-task");
+    assert!(
+        coach(&root, &["add", "paint", "--color", "red"])
+            .status
+            .success()
+    );
+    assert_eq!(
+        rows(&stdout(&coach(&root, &["list"]))),
+        "1 - paint --color red\n"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn environment_variables_steer_auto_and_the_flag_beats_them() {
+    let root = temp_dir("colour-env");
+    add_three(&root);
+    let has_codes = |args: &[&str], env: &[(&str, &str)]| {
+        let out = coach_env(&root, args, env);
+        assert!(out.status.success());
+        stdout(&out).contains('\x1b')
+    };
+    assert!(!has_codes(&["list"], &[]));
+    assert!(has_codes(&["list"], &[("CLICOLOR_FORCE", "1")]));
+    assert!(!has_codes(&["list"], &[("CLICOLOR_FORCE", "0")]));
+    assert!(!has_codes(&["list"], &[("CLICOLOR_FORCE", "")]));
+    assert!(!has_codes(
+        &["list"],
+        &[("CLICOLOR_FORCE", "1"), ("NO_COLOR", "1")]
+    ));
+    assert!(has_codes(
+        &["list"],
+        &[("CLICOLOR_FORCE", "1"), ("NO_COLOR", "")]
+    ));
+    assert!(!has_codes(
+        &["--color", "never", "list"],
+        &[("CLICOLOR_FORCE", "1")]
+    ));
+    assert!(has_codes(
+        &["--color", "always", "list"],
+        &[("NO_COLOR", "1"), ("TERM", "dumb")]
+    ));
+    assert!(has_codes(
+        &["list"],
+        &[("CLICOLOR_FORCE", "1"), ("TERM", "dumb")]
+    ));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn errors_carry_a_bold_red_prefix_only_when_stderr_is_coloured() {
+    let root = temp_dir("colour-errors");
+    let plain = coach(&root, &["show", "99"]);
+    assert_eq!(stderr(&plain), "coach: no task 99\n");
+    let coloured = coach(&root, &["--color", "always", "show", "99"]);
+    assert_eq!(stderr(&coloured), "\x1b[1;31mcoach:\x1b[0m no task 99\n");
+    assert_eq!(coloured.status.code(), Some(1));
+    let never = coach_env(
+        &root,
+        &["--color", "never", "show", "99"],
+        &[("CLICOLOR_FORCE", "1")],
+    );
+    assert_eq!(stderr(&never), "coach: no task 99\n");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn red_is_used_for_errors_and_nothing_else() {
+    let coloured = session("colour-no-red", Some("always"));
+    for (i, text) in coloured.iter().enumerate() {
+        assert!(!text.contains("31m"), "step {i} uses red: {text:?}");
+    }
+}
+
+#[test]
+fn a_bad_or_missing_colour_value_exits_2_before_doing_anything() {
+    let root = temp_dir("colour-bad");
+    for args in [
+        &["--color", "red", "list"][..],
+        &["list", "--color"],
+        &["--color=", "list"],
+    ] {
+        let out = coach(&root, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(stderr(&out).contains("auto, always or never"), "{args:?}");
+        assert!(stdout(&out).is_empty());
+    }
+    assert!(!root.join("coach").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn add_interactive_saves_every_line_until_a_blank_one() {
+    let root = temp_dir("add-i");
+    let out = coach_with_input(&root, &["add", "-i"], "buy milk\ncall mum\n\nignored\n");
+    assert!(out.status.success());
+    assert_eq!(stdout(&out), "added 1\nadded 2\nsaved 2 tasks\n");
+    assert_eq!(
+        rows(&stdout(&coach(&root, &["list"]))),
+        "1 - buy milk\n2 - call mum\n"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn groups_file_tasks_filter_the_list_and_can_be_changed_later() {
+    let root = temp_dir("groups");
+    assert!(
+        coach(&root, &["add", "--group", "Work/ProjX", "send", "invoice"])
+            .status
+            .success()
+    );
+    assert!(
+        coach(&root, &["add", "-g", "personal", "call mum"])
+            .status
+            .success()
+    );
+    assert!(coach(&root, &["add", "loose end"]).status.success());
+    assert_eq!(
+        rows(&stdout(&coach(&root, &["list", "--group", "work"]))),
+        "1 work/projx send invoice\n"
+    );
+    assert_eq!(
+        rows(&stdout(&coach(&root, &["list"]))),
+        "2 personal call mum\n1 work/projx send invoice\n3 - loose end\n"
+    );
+    assert_eq!(
+        stdout(&coach(&root, &["list", "--group", "nope"])),
+        "no tasks in nope\n"
+    );
+    assert_eq!(
+        stdout(&coach(&root, &["move", "3", "work"])),
+        "moved 3 to work\n"
+    );
+    assert_eq!(
+        rows(&stdout(&coach(&root, &["list", "--group=work"]))),
+        "3 work loose end\n1 work/projx send invoice\n"
+    );
+    assert_eq!(
+        stdout(&coach(&root, &["move", "1", "none"])),
+        "moved 1 out of its group\n"
+    );
+    assert_eq!(
+        stdout(&coach(&root, &["groups"])),
+        "personal  1 open\nwork  1 open\n"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn bad_group_arguments_exit_2_and_change_nothing() {
+    let root = temp_dir("groups-bad");
+    for args in [
+        &["add", "--group"][..],
+        &["add", "--group", "a//b", "x"],
+        &["list", "--group", "my work"],
+        &["list", "extra"],
+        &["move", "1"],
+        &["move", "x", "work"],
+    ] {
+        assert_eq!(coach(&root, args).status.code(), Some(2), "{args:?}");
+    }
+    assert_eq!(stdout(&coach(&root, &["move", "9", "work"])), "");
+    assert_eq!(stdout(&coach(&root, &["list"])), "no tasks\n");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn add_interactive_uses_the_session_group_and_at_lines_override_it() {
+    let root = temp_dir("add-i-groups");
+    let out = coach_with_input(
+        &root,
+        &["add", "-i", "--group", "work"],
+        "one\n@personal/home two\n@oops\nthree\n\n",
+    );
+    assert!(out.status.success());
+    assert!(
+        stdout(&out).ends_with("saved 3 tasks\n"),
+        "{}",
+        stdout(&out)
+    );
+    assert_eq!(
+        rows(&stdout(&coach(&root, &["list", "--group", "work"]))),
+        "1 work one\n3 work three\n"
+    );
+    assert_eq!(
+        rows(&stdout(&coach(&root, &["list", "--group", "personal"]))),
+        "2 personal/home two\n"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn groups_names_prints_bare_paths_and_completions_print_a_script() {
+    let root = temp_dir("completions");
+    assert!(
+        coach(&root, &["add", "-g", "work/projx", "x"])
+            .status
+            .success()
+    );
+    assert_eq!(
+        stdout(&coach(&root, &["groups", "--names"])),
+        "work\nwork/projx\n"
+    );
+    for shell in ["bash", "zsh", "fish"] {
+        let out = coach(&root, &["completions", shell]);
+        assert!(out.status.success(), "{shell}");
+        assert!(stdout(&out).contains("coach groups --names"), "{shell}");
+    }
+    assert_eq!(
+        coach(&root, &["completions", "tcsh"]).status.code(),
+        Some(2)
+    );
+    assert_eq!(coach(&root, &["completions"]).status.code(), Some(2));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn list_shows_id_time_group_and_text_with_the_time_in_the_owners_zone() {
+    let root = temp_dir("list-format");
+    let config = root.join("coach/config.yaml");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, "utc_offset_minutes: 0\n").unwrap();
+    assert!(
+        coach(
+            &root,
+            &["add", "-g", "work/project-1", "create new document"]
+        )
+        .status
+        .success()
+    );
+    let out = stdout(&coach(&root, &["list"]));
+    let w: Vec<&str> = out.split_whitespace().collect();
+    // 1 Fri 18 Dec 12:02 work/project-1 create new document
+    assert_eq!(w[0], "1");
+    assert!(
+        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].contains(&w[1]),
+        "{out}"
+    );
+    assert_eq!(w[2].len(), 2, "{out}");
+    assert_eq!(w[3].len(), 3, "{out}");
+    assert!(w[4].len() == 5 && &w[4][2..3] == ":", "{out}");
+    assert_eq!(&w[5..], ["work/project-1", "create", "new", "document"]);
     fs::remove_dir_all(root).unwrap();
 }

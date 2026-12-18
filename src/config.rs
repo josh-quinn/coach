@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,18 @@ const DEFAULT_API_URL: &str = "https://api.anthropic.com";
 const DEFAULT_CLAUDE_COMMAND: &str = "claude";
 const DEFAULT_UTC_OFFSET_MINUTES: i32 = 0;
 const DEFAULT_FOCUS_COUNT: usize = 3;
+const DEFAULT_BACKEND: &str = "claude";
+const UTC_OFFSET_RANGE: std::ops::RangeInclusive<i32> = -720..=840;
+const FOCUS_COUNT_RANGE: std::ops::RangeInclusive<usize> = 1..=5;
+
+const DB_PATH: &str = "db_path";
+const MODEL: &str = "model";
+const EFFORT: &str = "effort";
+const API_URL: &str = "api_url";
+const BACKEND: &str = "backend";
+const CLAUDE_COMMAND: &str = "claude_command";
+const UTC_OFFSET_MINUTES: &str = "utc_offset_minutes";
+const FOCUS_COUNT: &str = "focus_count";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -36,13 +49,99 @@ pub enum Backend {
     Api,
 }
 
+/// One setting in the config file, described for the help guide.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Key {
+    pub name: &'static str,
+    pub meaning: &'static str,
+    pub default: String,
+    pub allowed: String,
+}
+
+/// Every setting the parser reads, in the order the default file lists them.
+pub fn keys() -> Vec<Key> {
+    let key = |name, meaning, default: &str, allowed: String| Key {
+        name,
+        meaning,
+        default: default.to_string(),
+        allowed,
+    };
+    vec![
+        key(
+            DB_PATH,
+            "Where your tasks and check-ins are stored.",
+            DEFAULT_DB_PATH,
+            "any file path; ~ is your home folder".to_string(),
+        ),
+        key(
+            MODEL,
+            "The Claude model that plan uses.",
+            DEFAULT_MODEL,
+            "any model name your backend accepts".to_string(),
+        ),
+        key(
+            EFFORT,
+            "How hard the model thinks when it plans.",
+            DEFAULT_EFFORT,
+            "a level your backend accepts, such as low, medium, high".to_string(),
+        ),
+        key(
+            API_URL,
+            "The API address, used only with backend: api.",
+            DEFAULT_API_URL,
+            "an https address (http only for localhost)".to_string(),
+        ),
+        key(
+            BACKEND,
+            "How plan reaches Claude.",
+            DEFAULT_BACKEND,
+            format!("{} (claude uses your login)", Backend::CHOICES.join(" or ")),
+        ),
+        key(
+            CLAUDE_COMMAND,
+            "The claude program to run when backend is claude.",
+            DEFAULT_CLAUDE_COMMAND,
+            "a program name or full path".to_string(),
+        ),
+        key(
+            UTC_OFFSET_MINUTES,
+            "Minutes added to UTC for the day today uses and the times list shows.",
+            &DEFAULT_UTC_OFFSET_MINUTES.to_string(),
+            format!(
+                "a whole number, {} to {}",
+                UTC_OFFSET_RANGE.start(),
+                UTC_OFFSET_RANGE.end()
+            ),
+        ),
+        key(
+            FOCUS_COUNT,
+            "How many tasks coach today picks on a normal day.",
+            &DEFAULT_FOCUS_COUNT.to_string(),
+            format!(
+                "a whole number, {} to {}",
+                FOCUS_COUNT_RANGE.start(),
+                FOCUS_COUNT_RANGE.end()
+            ),
+        ),
+    ]
+}
+
+impl Backend {
+    pub const CHOICES: [&'static str; 2] = ["claude", "api"];
+}
+
 impl Config {
     /// Checks `backend` (`claude` or `api`, default `claude`).
     pub fn backend(&self) -> Result<Backend, String> {
         match self.backend.as_deref() {
-            None | Some("claude") => Ok(Backend::Claude),
-            Some("api") => Ok(Backend::Api),
-            Some(other) => Err(format!("backend must be claude or api, not {other:?}")),
+            None => Ok(Backend::Claude),
+            Some(word) if word == Backend::CHOICES[0] => Ok(Backend::Claude),
+            Some(word) if word == Backend::CHOICES[1] => Ok(Backend::Api),
+            Some(other) => Err(format!(
+                "{BACKEND} must be {} or {}, not {other:?}",
+                Backend::CHOICES[0],
+                Backend::CHOICES[1]
+            )),
         }
     }
 
@@ -50,16 +149,16 @@ impl Config {
     pub fn focus_settings(&self) -> Result<FocusSettings, String> {
         Ok(FocusSettings {
             utc_offset_minutes: whole_number(
-                "utc_offset_minutes",
+                UTC_OFFSET_MINUTES,
                 self.utc_offset_minutes.as_deref(),
                 DEFAULT_UTC_OFFSET_MINUTES,
-                -720..=840,
+                UTC_OFFSET_RANGE,
             )?,
             focus_count: whole_number(
-                "focus_count",
+                FOCUS_COUNT,
                 self.focus_count.as_deref(),
                 DEFAULT_FOCUS_COUNT,
-                1..=5,
+                FOCUS_COUNT_RANGE,
             )?,
         })
     }
@@ -113,17 +212,11 @@ pub fn load_or_create(root: &Path, home: &Path) -> Result<Config, String> {
 }
 
 fn default_file() -> String {
-    format!(
-        "# coach settings. Edit by hand; coach never rewrites this file.\n\
-         db_path: {DEFAULT_DB_PATH}\n\
-         model: {DEFAULT_MODEL}\n\
-         effort: {DEFAULT_EFFORT}\n\
-         api_url: {DEFAULT_API_URL}\n\
-         backend: claude\n\
-         claude_command: {DEFAULT_CLAUDE_COMMAND}\n\
-         utc_offset_minutes: {DEFAULT_UTC_OFFSET_MINUTES}\n\
-         focus_count: {DEFAULT_FOCUS_COUNT}\n"
-    )
+    let mut text = "# coach settings. Edit by hand; coach never rewrites this file.\n".to_string();
+    for key in keys() {
+        text.push_str(&format!("{}: {}\n", key.name, key.default));
+    }
+    text
 }
 
 fn write_new(path: &Path, text: &str) -> io::Result<()> {
@@ -134,14 +227,9 @@ fn write_new(path: &Path, text: &str) -> io::Result<()> {
 }
 
 fn parse(text: &str, home: &Path) -> Result<Config, String> {
-    let mut db_path = DEFAULT_DB_PATH.to_string();
-    let mut model = DEFAULT_MODEL.to_string();
-    let mut effort = DEFAULT_EFFORT.to_string();
-    let mut api_url = DEFAULT_API_URL.to_string();
-    let mut claude_command = DEFAULT_CLAUDE_COMMAND.to_string();
-    let mut backend = None;
-    let mut utc_offset_minutes = None;
-    let mut focus_count = None;
+    const TEXT_KEYS: [&str; 5] = [DB_PATH, MODEL, EFFORT, API_URL, CLAUDE_COMMAND];
+    let known = keys();
+    let mut values: HashMap<&'static str, String> = HashMap::new();
     for (n, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -150,45 +238,28 @@ fn parse(text: &str, home: &Path) -> Result<Config, String> {
         let (key, value) = line
             .split_once(':')
             .ok_or_else(|| format!("line {}: expected `key: value`", n + 1))?;
-        let key = key.trim();
-        match key {
-            "utc_offset_minutes" => {
-                utc_offset_minutes = Some(unquote(value.trim()).to_string());
-                continue;
-            }
-            "backend" => {
-                backend = Some(unquote(value.trim()).to_string());
-                continue;
-            }
-            "focus_count" => {
-                focus_count = Some(unquote(value.trim()).to_string());
-                continue;
-            }
-            _ => {}
-        }
-        let slot = match key {
-            "db_path" => &mut db_path,
-            "model" => &mut model,
-            "effort" => &mut effort,
-            "api_url" => &mut api_url,
-            "claude_command" => &mut claude_command,
-            _ => continue,
+        let Some(key) = known.iter().find(|k| k.name == key.trim()) else {
+            continue;
         };
         let value = unquote(value.trim());
-        if value.is_empty() {
-            return Err(format!("{key} is empty"));
+        if value.is_empty() && TEXT_KEYS.contains(&key.name) {
+            return Err(format!("{} is empty", key.name));
         }
-        *slot = value.to_string();
+        values.insert(key.name, value.to_string());
     }
+    let mut text_value = |name: &'static str, default: &str| {
+        values.remove(name).unwrap_or_else(|| default.to_string())
+    };
+    let db_path = text_value(DB_PATH, DEFAULT_DB_PATH);
     Ok(Config {
         db_path: expand_home(&db_path, home),
-        model,
-        effort,
-        api_url,
-        claude_command,
-        backend,
-        utc_offset_minutes,
-        focus_count,
+        model: text_value(MODEL, DEFAULT_MODEL),
+        effort: text_value(EFFORT, DEFAULT_EFFORT),
+        api_url: text_value(API_URL, DEFAULT_API_URL),
+        claude_command: text_value(CLAUDE_COMMAND, DEFAULT_CLAUDE_COMMAND),
+        backend: values.remove(BACKEND),
+        utc_offset_minutes: values.remove(UTC_OFFSET_MINUTES),
+        focus_count: values.remove(FOCUS_COUNT),
     })
 }
 
@@ -414,5 +485,48 @@ mod tests {
             parse(&text, Path::new("/h")).unwrap().claude_command,
             "claude"
         );
+    }
+
+    #[test]
+    fn the_key_table_names_exactly_the_settings_the_parser_reads() {
+        let names: Vec<&str> = keys().iter().map(|k| k.name).collect();
+        assert_eq!(
+            names,
+            [
+                "db_path",
+                "model",
+                "effort",
+                "api_url",
+                "backend",
+                "claude_command",
+                "utc_offset_minutes",
+                "focus_count"
+            ]
+        );
+        let bare = parse("", Path::new("/h")).unwrap();
+        for key in keys() {
+            let with = parse(&format!("{}: sample\n", key.name), Path::new("/h")).unwrap();
+            assert_ne!(with, bare, "the parser ignores {}", key.name);
+        }
+        assert_eq!(parse("nonsense: 1\n", Path::new("/h")).unwrap(), bare);
+    }
+
+    #[test]
+    fn the_default_file_is_generated_from_the_key_table() {
+        let text = default_file();
+        for key in keys() {
+            let line = format!("{}: {}\n", key.name, key.default);
+            assert!(text.contains(&line), "{line:?} missing from {text}");
+        }
+    }
+
+    #[test]
+    fn numeric_keys_state_their_ranges_from_the_constants_the_checks_use() {
+        let by_name = |n: &str| keys().into_iter().find(|k| k.name == n).unwrap();
+        assert!(by_name("utc_offset_minutes").allowed.contains("-720"));
+        assert!(by_name("utc_offset_minutes").allowed.contains("840"));
+        assert!(by_name("focus_count").allowed.contains("1 to 5"));
+        assert!(by_name("backend").allowed.contains("claude"));
+        assert!(by_name("backend").allowed.contains("api"));
     }
 }

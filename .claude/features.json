@@ -40,5 +40,29 @@
     "description": "coach review summarises the week by skip reason and check-in scores against the six executive-function areas and asks one question: what helped?",
     "acceptance": "make check",
     "passes": false
+  },
+  {
+    "id": "cli-polish",
+    "description": "Coloured output (eza-like palette) for every command when stdout is a terminal, with NO_COLOR and --color auto|always|never; a full help guide for coach --help and coach <command> --help; make install puts coach on PATH via cargo install.",
+    "acceptance": "make check",
+    "passes": true
+  },
+  {
+    "id": "add-interactive",
+    "description": "coach add -i (or --interactive) reads one task per line until a blank line or end of input, saving each as typed; prompts only on a terminal. -i inside task text stays text.",
+    "acceptance": "make check",
+    "passes": true
+  },
+  {
+    "id": "groups",
+    "description": "Tasks can sit in a slash-separated group path (work, work/projx, personal/home), stored as a nullable column (schema v6, auto-created on first use, ungrouped still valid). coach add --group <path> sets it; in add -i a line starting @<path> text switches group for that line and the ones after it. coach move <id> <path|none> regroups later; coach groups lists existing paths. list, today and plan take --group <path> and include sub-groups. Tab completion offers existing groups in add -i and in shell completions for --group. Not shown as a tree in output.",
+    "acceptance": "make check",
+    "passes": true
+  },
+  {
+    "id": "list-columns",
+    "description": "coach list prints id, creation time (Fri 18 Dec 12:02, 24-hour, in utc_offset_minutes), group (- if none) and text, ordered by group path then creation time, ungrouped last.",
+    "acceptance": "make check",
+    "passes": true
   }
 ]

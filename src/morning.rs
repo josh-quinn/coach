@@ -1,6 +1,7 @@
 use std::io::{self, BufRead, Write};
 
 use crate::store::{NewCheckin, Score, SelfCare, Store};
+use crate::style::Style;
 
 const NOTE_MAX_CHARS: usize = 500;
 const SCORE_ATTEMPTS: usize = 3;
@@ -28,16 +29,28 @@ const GOOD_DAY: &str = "Good day to start the task you've been avoiding. One sma
 const STEADY_DAY: &str = "Whatever you get done today counts.";
 
 /// Asks the questions and returns the answers. Reads one line per answer.
-pub fn collect(input: &mut impl BufRead, out: &mut impl Write) -> Result<NewCheckin, MorningError> {
-    let sleep = ask_score(input, out, "Sleep last night, 1-5?", "sleep")?;
-    let energy = ask_score(input, out, "Energy now, 1-5?", "energy")?;
-    let mood = ask_score(input, out, "Mood now, 1-5?", "mood")?;
-    writeln!(out, "How did yesterday go? (one line, Enter to skip)")?;
+pub fn collect(
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    style: &Style,
+) -> Result<NewCheckin, MorningError> {
+    let sleep = ask_score(input, out, style, "Sleep last night, 1-5?", "sleep")?;
+    let energy = ask_score(input, out, style, "Energy now, 1-5?", "energy")?;
+    let mood = ask_score(input, out, style, "Mood now, 1-5?", "mood")?;
+    writeln!(
+        out,
+        "{}",
+        style.bold("How did yesterday go? (one line, Enter to skip)")
+    )?;
     let note = read_line(input)?.and_then(|line| clip_note(&line));
-    writeln!(out, "Self-care check, optional. Press Enter to skip any.")?;
+    writeln!(
+        out,
+        "{}",
+        style.bold("Self-care check, optional. Press Enter to skip any.")
+    )?;
     let mut care = [None; 5];
     for (answer, label) in care.iter_mut().zip(SELF_CARE_LABELS) {
-        *answer = ask_yes_no(input, out, label)?;
+        *answer = ask_yes_no(input, out, style, label)?;
     }
     let [food, rest, exercise, enjoyment, social] = care;
     Ok(NewCheckin {
@@ -69,11 +82,12 @@ fn read_line(input: &mut impl BufRead) -> io::Result<Option<String>> {
 fn ask_score(
     input: &mut impl BufRead,
     out: &mut impl Write,
+    style: &Style,
     prompt: &str,
     name: &str,
 ) -> Result<Score, MorningError> {
     for _ in 0..SCORE_ATTEMPTS {
-        writeln!(out, "{prompt}")?;
+        writeln!(out, "{}", style.bold(prompt))?;
         out.flush()?;
         let Some(line) = read_line(input)? else {
             return Err(MorningError::Input(format!(
@@ -83,7 +97,7 @@ fn ask_score(
         if let Some(score) = line.parse::<i64>().ok().and_then(Score::new) {
             return Ok(score);
         }
-        writeln!(out, "{SCORE_HINT}")?;
+        writeln!(out, "{}", style.hint(SCORE_HINT))?;
     }
     Err(MorningError::Input(format!(
         "nothing saved, {name} needs a whole number from 1 to 5"
@@ -93,10 +107,11 @@ fn ask_score(
 fn ask_yes_no(
     input: &mut impl BufRead,
     out: &mut impl Write,
+    style: &Style,
     prompt: &str,
 ) -> Result<Option<bool>, MorningError> {
     for _ in 0..YES_NO_ATTEMPTS {
-        writeln!(out, "{prompt}")?;
+        writeln!(out, "{}", style.bold(prompt))?;
         out.flush()?;
         let Some(line) = read_line(input)? else {
             return Ok(None);
@@ -105,7 +120,7 @@ fn ask_yes_no(
             "" => return Ok(None),
             "y" | "yes" => return Ok(Some(true)),
             "n" | "no" => return Ok(Some(false)),
-            _ => writeln!(out, "{YES_NO_HINT}")?,
+            _ => writeln!(out, "{}", style.hint(YES_NO_HINT))?,
         }
     }
     Ok(None)
@@ -138,10 +153,12 @@ pub fn run(
     store: &Store,
     input: &mut impl BufRead,
     out: &mut impl Write,
+    style: &Style,
 ) -> Result<(), MorningError> {
-    let entry = collect(input, out)?;
+    let entry = collect(input, out, style)?;
     store.add_checkin(&entry).map_err(MorningError::Failed)?;
-    writeln!(out, "\n{}", reply(&entry))?;
+    let kind: Vec<String> = reply(&entry).lines().map(|l| style.ok(l)).collect();
+    writeln!(out, "\n{}", kind.join("\n"))?;
     Ok(())
 }
 
@@ -153,7 +170,7 @@ mod tests {
 
     fn flow(input: &str) -> (Result<NewCheckin, MorningError>, String) {
         let mut out = Vec::new();
-        let result = collect(&mut Cursor::new(input.to_string()), &mut out);
+        let result = collect(&mut Cursor::new(input.to_string()), &mut out, &Style::PLAIN);
         (result, String::from_utf8(out).unwrap())
     }
 
@@ -383,7 +400,13 @@ mod tests {
     fn run_stores_one_checkin_and_prints_the_reply() {
         let (store, dir) = temp_store("run");
         let mut out = Vec::new();
-        run(&store, &mut Cursor::new("2\n2\n3\nrough\n"), &mut out).unwrap();
+        run(
+            &store,
+            &mut Cursor::new("2\n2\n3\nrough\n"),
+            &mut out,
+            &Style::PLAIN,
+        )
+        .unwrap();
         let out = String::from_utf8(out).unwrap();
         assert!(out.contains("A lighter day is fine"), "{out}");
         assert!(
@@ -402,11 +425,44 @@ mod tests {
         let (store, dir) = temp_store("run-fail");
         for input in ["", "3\n3\n", "x\ny\nz\n"] {
             let mut out = Vec::new();
-            let result = run(&store, &mut Cursor::new(input), &mut out);
+            let result = run(&store, &mut Cursor::new(input), &mut out, &Style::PLAIN);
             assert!(matches!(result, Err(MorningError::Input(_))), "{input:?}");
             assert!(!String::from_utf8(out).unwrap().contains("Saved."));
         }
         assert_eq!(store.latest_checkin().unwrap(), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn colour_makes_questions_bold_hints_dim_and_the_reply_green() {
+        let on = Style::new(true);
+        let input = "9\n2\n2\n3\nrough\n\n\n\n\n\n";
+        let (store, dir) = temp_store("colour");
+        let mut out = Vec::new();
+        run(&store, &mut Cursor::new(input), &mut out, &on).unwrap();
+        let coloured = String::from_utf8(out).unwrap();
+        for want in [
+            "\x1b[1mSleep last night, 1-5?\x1b[0m\n",
+            "\x1b[2m",
+            "\x1b[1mHow did yesterday go? (one line, Enter to skip)\x1b[0m\n",
+            "\x1b[1mFood?\x1b[0m\n",
+            "\x1b[32mThanks for checking in. Some mornings start slowly.\x1b[0m\n",
+            "\x1b[32mSaved. See your tasks with coach list.\x1b[0m\n",
+        ] {
+            assert!(
+                coloured.contains(want),
+                "{want:?} missing from {coloured:?}"
+            );
+        }
+        let hint = format!("\x1b[2m{SCORE_HINT}\x1b[0m\n");
+        assert!(coloured.contains(&hint), "{coloured:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+
+        let (store, dir) = temp_store("colour-plain");
+        let mut plain = Vec::new();
+        run(&store, &mut Cursor::new(input), &mut plain, &Style::PLAIN).unwrap();
+        let plain = String::from_utf8(plain).unwrap();
+        assert_eq!(crate::style::strip_ansi(&coloured), plain);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
