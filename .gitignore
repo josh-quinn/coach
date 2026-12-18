@@ -4,3 +4,37 @@
 *.swp
 .env
 .env.*
+
+# Personal data: coach's database and your config live outside the repo, but never commit a copy
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+/config.yaml
+
+# Secrets and keys
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+.npmrc
+.netrc
+
+# Local tool state and scratch
+/.claude/settings.local.json
+/.claude/*.log
+/.archify/
+*.log
+*.bak
+*.orig
+*.rej
+.idea/
+.vscode/
+*.swo
+coverage/
+lcov.info
+*.profraw
