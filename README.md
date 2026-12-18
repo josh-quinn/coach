@@ -1,22 +1,60 @@
+<div align="center">
+
 # coach
 
 **A calm task coach for the terminal, built for brains that find starting hard.**
 
-Capture a task in a second. Let Claude break it into steps that begin with something you can do in under two
-minutes. Pick a few tasks for today, and get a gentler plan on low-energy days. Your tasks stay in one SQLite
-file on your machine.
+Capture a task in a second. Turn it into steps that begin with something you can do in under two minutes.
+Pick a few for today. Your data stays in one file on your machine.
 
-> **Status:** early development. coach is a private project with no release and no licence yet; an app will follow.
+[![ci](https://github.com/josh-quinn/coach/actions/workflows/ci.yml/badge.svg)](https://github.com/josh-quinn/coach/actions/workflows/ci.yml)
+[![security](https://github.com/josh-quinn/coach/actions/workflows/security.yml/badge.svg)](https://github.com/josh-quinn/coach/actions/workflows/security.yml)
+[![sast](https://github.com/josh-quinn/coach/actions/workflows/sast.yml/badge.svg)](https://github.com/josh-quinn/coach/actions/workflows/sast.yml)
+![Rust](https://img.shields.io/badge/Rust-2024_edition-DEA584?logo=rust&logoColor=white)
+![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-informational)
+![Local first](https://img.shields.io/badge/data-local%20SQLite-2ea44f)
+![Works with Claude Code](https://img.shields.io/badge/works%20with-Claude%20Code-D97757)
+[![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-FE5196?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org)
+![Status](https://img.shields.io/badge/status-early%20development-yellow)
+![Licence](https://img.shields.io/badge/licence-not%20yet%20chosen-lightgrey)
+
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Privacy](#your-data-and-privacy) · [The research](#what-the-research-does-and-does-not-say) · [Guide](#guide) · [Contribute](#develop)
+
+<br>
+
+<a href="docs/coach-cli-architecture.webm"><img src="docs/coach-cli-architecture-light.svg" alt="coach architecture: the CLI, the SQLite store, the focus picker, and the two Claude backends" width="860"></a>
+
+<sub>How coach is put together (planner mode adds an interview step on top of `plan`). <a href="docs/coach-cli-architecture.webm">Watch it animate (WebM)</a>.</sub>
+
+</div>
+
+> **Status:** early development. coach is a personal project with no release and no licence yet; an app will follow.
 > It is a task tool, **not therapy or treatment**, and it makes no claim to treat ADHD or any other condition.
 
 ## Why you might like it
 
-- **Fast capture.** `coach add "call the dentist"` takes about as long as typing it. `coach add -i` takes a whole brain-dump, one task per line.
-- **Small first steps.** `coach plan` turns each task into 3 to 7 steps, and the first is always tiny, such as "open the banking app".
-- **A guided mode.** Planner mode interviews you about a task, one question at a time, then proposes a plan you can edit: a cue for when to start, a first action, a realistic time, and what to do when something gets in the way.
-- **Today, not everything.** `coach today` shows a few tasks (3 by default), each with its first step. After a rough night it shows fewer.
-- **Kind by design.** A skipped task is information, not failure: you say why in one word and coach never scolds.
-- **Private by default.** Check-ins and `today` use no AI and no network. Only `plan` sends anything, and this README says exactly what.
+| | |
+|---|---|
+| **Fast capture** | `coach add "call the dentist"` takes as long as typing it. `coach add -i` takes a whole brain-dump, one task per line. |
+| **Small first steps** | `coach plan` turns each task into 3 to 7 steps. The first is always tiny, such as "open the banking app". |
+| **A guided mode** | Planner mode interviews you about a task, one question at a time, then proposes a plan you can edit: a cue for when to start, a first action, a realistic time, and what to do when something gets in the way. |
+| **Today, not everything** | `coach today` shows a few tasks (3 by default), each with its first step. After a rough night it shows fewer. |
+| **Kind by design** | A skipped task is information, not failure: say why in one word. coach never scolds. |
+| **Private by default** | Check-ins and `today` use no AI and no network. Only `plan` sends anything, and this README says exactly what. |
+
+## How it works
+
+Three short loops. Click a picture to watch the walkthrough (WebM).
+
+<table>
+<tr>
+<td align="center" width="33%"><a href="docs/flows/flow-capture.webm"><img src="docs/flows/flow-capture.webp" alt="Capture flow: add a task, save it, list it"></a><br><b>1. Capture</b><br><sub><code>coach add</code>, <code>add -i</code>, <code>list</code></sub></td>
+<td align="center" width="33%"><a href="docs/flows/flow-plan.webm"><img src="docs/flows/flow-plan.webp" alt="Plan flow: collect tasks, ask Claude, validate, save"></a><br><b>2. Plan</b><br><sub><code>coach plan</code>, then <code>show</code></sub></td>
+<td align="center" width="33%"><a href="docs/flows/flow-daily.webm"><img src="docs/flows/flow-daily.webp" alt="Daily flow: morning check-in, today, then done or skip"></a><br><b>3. Daily</b><br><sub><code>morning</code>, <code>today</code>, <code>done</code> / <code>skip</code></sub></td>
+</tr>
+</table>
+
+The plan loop shown is default mode (one batched request). Planner mode, below, interviews you instead.
 
 ## See it
 
@@ -98,7 +136,7 @@ Releases with macOS (arm64) and Linux (x86_64) binaries and a `SHA256SUMS` file;
 | API key | Only with `backend: api`, read from `ANTHROPIC_API_KEY`, never written to disk or printed. |
 
 The `claude` child process starts in an empty temporary folder and sees no `ANTHROPIC_*` environment variable.
-More in [Privacy](#privacy) below. Report security problems as described in [SECURITY.md](SECURITY.md).
+More in [Privacy](#privacy) in the guide below. Report security problems as described in [SECURITY.md](SECURITY.md).
 
 ## What the research does and does not say
 
