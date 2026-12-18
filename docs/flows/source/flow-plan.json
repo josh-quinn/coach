@@ -3,7 +3,7 @@
  "diagram_type": "workflow",
  "meta": {
   "title": "Plan into small steps",
-  "output": "flow-plan.html",
+  "output": "flow.html",
   "quality_profile": "showcase"
  },
  "lanes": [

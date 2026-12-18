@@ -1,0 +1,131 @@
+{
+ "schema_version": 2,
+ "diagram_type": "workflow",
+ "meta": {
+  "title": "Flow 1: Capture a task",
+  "output": "flow.html",
+  "quality_profile": "showcase"
+ },
+ "lanes": [
+  {
+   "id": "single",
+   "label": "You: one task"
+  },
+  {
+   "id": "bulk",
+   "label": "You: many tasks"
+  },
+  {
+   "id": "coach",
+   "label": "coach"
+  },
+  {
+   "id": "store",
+   "label": "SQLite"
+  }
+ ],
+ "mainPath": [
+  "idea",
+  "add",
+  "save",
+  "db",
+  "list"
+ ],
+ "nodes": [
+  {
+   "id": "idea",
+   "lane": "single",
+   "col": 0,
+   "type": "external",
+   "label": "A task pops up",
+   "sublabel": "write it down fast",
+   "width": 150
+  },
+  {
+   "id": "add",
+   "lane": "single",
+   "col": 1,
+   "type": "frontend",
+   "label": "coach add \"text\"",
+   "sublabel": "alias: coach a",
+   "width": 150
+  },
+  {
+   "id": "addi",
+   "lane": "bulk",
+   "col": 1,
+   "type": "frontend",
+   "label": "coach add -i",
+   "sublabel": "one per line, blank ends",
+   "width": 150
+  },
+  {
+   "id": "save",
+   "lane": "coach",
+   "col": 2,
+   "type": "backend",
+   "label": "Save task",
+   "sublabel": "@group Tab-completes",
+   "width": 150
+  },
+  {
+   "id": "db",
+   "lane": "store",
+   "col": 3,
+   "type": "database",
+   "label": "Task stored",
+   "sublabel": "group via --group work",
+   "width": 150
+  },
+  {
+   "id": "list",
+   "lane": "single",
+   "col": 4,
+   "type": "frontend",
+   "label": "coach list",
+   "sublabel": "id, time, group, text",
+   "width": 150
+  }
+ ],
+ "edges": [
+  {
+   "id": "e1",
+   "from": "idea",
+   "to": "add",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e2",
+   "from": "idea",
+   "to": "addi",
+   "label": "many?",
+   "variant": "dashed",
+   "role": "branch"
+  },
+  {
+   "id": "e3",
+   "from": "add",
+   "to": "save",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e4",
+   "from": "addi",
+   "to": "save",
+   "variant": "default"
+  },
+  {
+   "id": "e5",
+   "from": "save",
+   "to": "db",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e6",
+   "from": "db",
+   "to": "list",
+   "label": "check it",
+   "variant": "emphasis"
+  }
+ ]
+}

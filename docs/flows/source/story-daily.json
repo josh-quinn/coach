@@ -1,0 +1,105 @@
+{
+ "schema_version": 1,
+ "title": "Daily loop",
+ "views": [
+  {
+   "id": "v",
+   "type": "workflow",
+   "input": "flow-daily.json"
+  }
+ ],
+ "steps": [
+  {
+   "view": "v",
+   "title": "Check in",
+   "body": "coach morning: sleep, energy, mood.",
+   "focus": [
+    "morning"
+   ]
+  },
+  {
+   "view": "v",
+   "title": "Saved",
+   "body": "Your check-in stays on your machine.",
+   "focus": [
+    "checkin"
+   ],
+   "trace": {
+    "edges": [
+     "morning~checkin"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "See today",
+   "body": "coach today shows a few tasks.",
+   "focus": [
+    "today"
+   ],
+   "trace": {
+    "edges": [
+     "checkin~today"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "A few tasks",
+   "body": "1 to 3, fewer after a rough night.",
+   "focus": [
+    "pick"
+   ],
+   "trace": {
+    "edges": [
+     "today~pick"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "Start small",
+   "body": "Do just the first step.",
+   "focus": [
+    "start"
+   ],
+   "trace": {
+    "edges": [
+     "pick~start"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "Finish it",
+   "body": "coach done 3 --took 25",
+   "focus": [
+    "done"
+   ],
+   "trace": {
+    "edges": [
+     "start~done"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "Or set it aside",
+   "body": "coach skip 3 frozen. Not a failure.",
+   "focus": [
+    "skip"
+   ],
+   "trace": {
+    "edges": [
+     "start~skip"
+    ],
+    "action": "trace"
+   }
+  }
+ ]
+}

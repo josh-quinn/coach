@@ -1,0 +1,92 @@
+{
+ "schema_version": 1,
+ "title": "Capture a task",
+ "views": [
+  {
+   "id": "v",
+   "type": "workflow",
+   "input": "flow-capture.json"
+  }
+ ],
+ "steps": [
+  {
+   "view": "v",
+   "title": "A task pops up",
+   "body": "Get it out of your head.",
+   "focus": [
+    "idea"
+   ]
+  },
+  {
+   "view": "v",
+   "title": "One task",
+   "body": "coach add \"text\" saves it in a second.",
+   "focus": [
+    "add"
+   ],
+   "trace": {
+    "edges": [
+     "idea~add"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "Or many",
+   "body": "coach add -i takes one task per line.",
+   "focus": [
+    "addi"
+   ],
+   "trace": {
+    "edges": [
+     "idea~addi"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "Saved",
+   "body": "The task is checked and saved.",
+   "focus": [
+    "save"
+   ],
+   "trace": {
+    "edges": [
+     "add~save",
+     "addi~save"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "Stored",
+   "body": "It lives in one SQLite file on your machine.",
+   "focus": [
+    "db"
+   ],
+   "trace": {
+    "edges": [
+     "save~db"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "See it",
+   "body": "coach list shows your tasks.",
+   "focus": [
+    "list"
+   ],
+   "trace": {
+    "edges": [
+     "db~list"
+    ],
+    "action": "trace"
+   }
+  }
+ ]
+}

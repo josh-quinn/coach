@@ -22,7 +22,7 @@ Pick a few for today. Your data stays in one file on your machine.
 
 <br>
 
-<a href="docs/coach-cli-architecture.webm"><img src="docs/coach-cli-architecture.gif" alt="coach architecture: the CLI, the SQLite store, the focus picker, and the two Claude backends" width="860"></a>
+<a href="docs/coach-cli-architecture.webm"><img src="docs/coach-cli-architecture-light.svg" alt="coach architecture: the CLI, the SQLite store, the focus picker, and the two Claude backends" width="860"></a>
 
 <sub>How coach is put together (planner mode adds an interview step on top of `plan`). <a href="docs/coach-cli-architecture.webm">Full-size video (WebM)</a>.</sub>
 
@@ -54,7 +54,7 @@ Three loops. Click a picture for the full-size video.
 
 Get it out of your head in a second.
 
-[![Capture: add a task, save it, list it](docs/flows/flow-capture.gif)](docs/flows/flow-capture.webm)
+[![Capture: add a task, save it, list it](docs/flows/flow-capture.animated.svg)](docs/flows/flow-capture.webm)
 
 ```sh
 coach add "call the dentist"
@@ -66,7 +66,7 @@ coach add -g work/invoices "send invoice"
 
 Claude splits each task into 3 to 7 steps. The first is tiny, like "open the banking app". Choose default mode (one batched request) or planner mode (an interview).
 
-[![Plan: choose a mode, then a batched request or an interview, validate, save](docs/flows/flow-plan.gif)](docs/flows/flow-plan.webm)
+[![Plan: choose a mode, then a batched request or an interview, validate, save](docs/flows/flow-plan.animated.svg)](docs/flows/flow-plan.webm)
 
 ```sh
 coach plan             # default mode, or planner mode (an interview)
@@ -79,7 +79,7 @@ A bad reply changes nothing. Run `plan` again.
 
 Check in, see a few tasks, finish or set one aside.
 
-[![Daily: morning check-in, today, then done or skip](docs/flows/flow-daily.gif)](docs/flows/flow-daily.webm)
+[![Daily: morning check-in, today, then done or skip](docs/flows/flow-daily.animated.svg)](docs/flows/flow-daily.webm)
 
 ```sh
 coach morning          # sleep, energy, mood (1 to 5)
