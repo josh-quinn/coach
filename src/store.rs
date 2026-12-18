@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 const SCHEMA: &str = "
 CREATE TABLE tasks (
@@ -20,7 +20,9 @@ CREATE TABLE tasks (
     estimate_min INTEGER CHECK (estimate_min IS NULL OR estimate_min BETWEEN 1 AND 480),
     planned_at   INTEGER,
     closed_at    INTEGER,
-    grp          TEXT
+    grp          TEXT,
+    if_then      TEXT,
+    obstacle_plan TEXT
 );
 CREATE TABLE steps (
     task_id  INTEGER NOT NULL REFERENCES tasks(id),
@@ -83,6 +85,12 @@ ALTER TABLE tasks ADD COLUMN closed_at INTEGER;
 
 const MIGRATE_V5_TO_V6: &str = "
 ALTER TABLE tasks ADD COLUMN grp TEXT;
+";
+
+// Planner mode keeps its if-then plan and its plan for the likely obstacle (ADR 0010).
+const MIGRATE_V6_TO_V7: &str = "
+ALTER TABLE tasks ADD COLUMN if_then TEXT;
+ALTER TABLE tasks ADD COLUMN obstacle_plan TEXT;
 ";
 /// Turns what the owner typed into a group path such as `work/projx`: lower case, `/` between
 /// levels, no spaces. `none` is not a path; callers handle it before they get here.
@@ -186,6 +194,13 @@ pub struct Checkin {
     pub id: i64,
     pub created_at: i64,
     pub entry: NewCheckin,
+}
+
+/// What planner mode adds to a plan: the if-then cue and what to do if the likely obstacle shows up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanNotes {
+    pub if_then: String,
+    pub obstacle_plan: String,
 }
 
 /// A validated plan for one task, ready to store.
@@ -315,6 +330,7 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", true)
             .map_err(db_err)?;
         migrate(&conn)?;
+        keep_private(path)?;
         Ok(Store { conn })
     }
 
@@ -455,31 +471,40 @@ impl Store {
         let planned_at = now_unix();
         let tx = self.conn.unchecked_transaction().map_err(db_err)?;
         for plan in plans {
-            let changed = tx
-                .execute(
-                    "UPDATE tasks SET priority = ?2, slot = ?3, estimate_min = ?4, planned_at = ?5
-                     WHERE id = ?1 AND status = 'open' AND planned_at IS NULL",
-                    params![
-                        plan.id,
-                        plan.priority,
-                        plan.slot.as_str(),
-                        plan.estimate_min,
-                        planned_at
-                    ],
-                )
-                .map_err(db_err)?;
-            if changed == 0 {
-                return Err(format!("task {} cannot be planned", plan.id));
-            }
-            for (position, text) in (1_i64..).zip(&plan.steps) {
-                tx.execute(
-                    "INSERT INTO steps (task_id, position, text) VALUES (?1, ?2, ?3)",
-                    params![plan.id, position, text],
-                )
-                .map_err(db_err)?;
-            }
+            write_plan(&tx, plan, None, planned_at)?;
         }
         tx.commit().map_err(db_err)
+    }
+
+    /// Stores one planner-mode plan with its notes, in one transaction.
+    pub fn save_plan_with_notes(
+        &self,
+        plan: &PlannedTask,
+        notes: &PlanNotes,
+    ) -> Result<(), String> {
+        let tx = self.conn.unchecked_transaction().map_err(db_err)?;
+        write_plan(&tx, plan, Some(notes), now_unix())?;
+        tx.commit().map_err(db_err)
+    }
+
+    /// The planner-mode notes of a task, if it has any.
+    pub fn plan_notes(&self, id: i64) -> Result<Option<PlanNotes>, String> {
+        let row: Option<(Option<String>, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT if_then, obstacle_plan FROM tasks WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(db_err)?;
+        Ok(match row {
+            Some((Some(if_then), Some(obstacle_plan))) => Some(PlanNotes {
+                if_then,
+                obstacle_plan,
+            }),
+            _ => None,
+        })
     }
 
     /// Stores a check-in and returns its id. Every check-in is kept, with its time.
@@ -707,16 +732,24 @@ fn migrate(conn: &Connection) -> Result<(), String> {
             MIGRATE_V3_TO_V4,
             MIGRATE_V4_TO_V5,
             MIGRATE_V5_TO_V6,
+            MIGRATE_V6_TO_V7,
         ],
         2 => &[
             MIGRATE_V2_TO_V3,
             MIGRATE_V3_TO_V4,
             MIGRATE_V4_TO_V5,
             MIGRATE_V5_TO_V6,
+            MIGRATE_V6_TO_V7,
         ],
-        3 => &[MIGRATE_V3_TO_V4, MIGRATE_V4_TO_V5, MIGRATE_V5_TO_V6],
-        4 => &[MIGRATE_V4_TO_V5, MIGRATE_V5_TO_V6],
-        5 => &[MIGRATE_V5_TO_V6],
+        3 => &[
+            MIGRATE_V3_TO_V4,
+            MIGRATE_V4_TO_V5,
+            MIGRATE_V5_TO_V6,
+            MIGRATE_V6_TO_V7,
+        ],
+        4 => &[MIGRATE_V4_TO_V5, MIGRATE_V5_TO_V6, MIGRATE_V6_TO_V7],
+        5 => &[MIGRATE_V5_TO_V6, MIGRATE_V6_TO_V7],
+        6 => &[MIGRATE_V6_TO_V7],
         SCHEMA_VERSION => return Ok(()),
         other => {
             return Err(format!(
@@ -729,6 +762,54 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         steps.concat()
     ))
     .map_err(db_err)
+}
+
+fn write_plan(
+    tx: &rusqlite::Transaction<'_>,
+    plan: &PlannedTask,
+    notes: Option<&PlanNotes>,
+    planned_at: i64,
+) -> Result<(), String> {
+    let changed = tx
+        .execute(
+            "UPDATE tasks SET priority = ?2, slot = ?3, estimate_min = ?4, planned_at = ?5,
+                    if_then = ?6, obstacle_plan = ?7
+             WHERE id = ?1 AND status = 'open' AND planned_at IS NULL",
+            params![
+                plan.id,
+                plan.priority,
+                plan.slot.as_str(),
+                plan.estimate_min,
+                planned_at,
+                notes.map(|n| n.if_then.as_str()),
+                notes.map(|n| n.obstacle_plan.as_str())
+            ],
+        )
+        .map_err(db_err)?;
+    if changed == 0 {
+        return Err(format!("task {} cannot be planned", plan.id));
+    }
+    for (position, text) in (1_i64..).zip(&plan.steps) {
+        tx.execute(
+            "INSERT INTO steps (task_id, position, text) VALUES (?1, ?2, ?3)",
+            params![plan.id, position, text],
+        )
+        .map_err(db_err)?;
+    }
+    Ok(())
+}
+
+/// Tasks and check-ins are personal, so only the owner may read the file.
+#[cfg(unix)]
+fn keep_private(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+        .map_err(|e| format!("cannot make {} private: {e}", path.display()))
+}
+
+#[cfg(not(unix))]
+fn keep_private(_: &Path) -> Result<(), String> {
+    Ok(())
 }
 
 pub fn now_unix() -> i64 {
@@ -750,6 +831,20 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("coach-store-{name}-{}", std::process::id())); // nosemgrep
         let _ = fs::remove_dir_all(&dir);
         (dir.join("nested/coach.db"), dir)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_database_is_private_to_the_owner_new_or_old() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let (path, dir) = temp_db("private");
+        drop(Store::open(&path).unwrap());
+        assert_eq!(mode(&path), 0o600);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        drop(Store::open(&path).unwrap());
+        assert_eq!(mode(&path), 0o600, "an existing file is tightened");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -850,7 +945,7 @@ CREATE TABLE tasks (
         let (path, dir) = temp_db("v1");
         v1_database(&path);
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 6);
+        assert_eq!(user_version(&path), SCHEMA_VERSION);
         let open = store.list(None).unwrap();
         assert_eq!(open.len(), 1);
         assert_eq!(open[0].text, "old open");
@@ -864,12 +959,66 @@ CREATE TABLE tasks (
     }
 
     #[test]
+    fn a_v6_database_gains_the_planner_columns_and_keeps_its_plans() {
+        let (path, dir) = temp_db("v6");
+        let store = Store::open(&path).unwrap();
+        let task = store.add("pay rent", None).unwrap();
+        store
+            .save_plans(&[plan(task.id, 2, &["open bank", "pay", "file receipt"])])
+            .unwrap();
+        drop(store);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE tasks DROP COLUMN if_then; ALTER TABLE tasks DROP COLUMN obstacle_plan;
+             PRAGMA user_version = 6;",
+        )
+        .unwrap();
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(user_version(&path), 7);
+        assert_eq!(store.steps(task.id).unwrap().len(), 3);
+        assert_eq!(store.get(task.id).unwrap().unwrap().priority, Some(2));
+        assert_eq!(store.plan_notes(task.id).unwrap(), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn plan_notes_are_saved_with_the_plan_and_default_mode_leaves_them_empty() {
+        let (path, dir) = temp_db("notes");
+        let store = Store::open(&path).unwrap();
+        let a = store.add("a", None).unwrap();
+        let b = store.add("b", None).unwrap();
+        store
+            .save_plans(&[plan(a.id, 1, &["x", "y", "z"])])
+            .unwrap();
+        let notes = PlanNotes {
+            if_then: "If it is 9:00, then I open the file".into(),
+            obstacle_plan: "If I get stuck, then I write one line".into(),
+        };
+        store
+            .save_plan_with_notes(&plan(b.id, 2, &["x", "y", "z"]), &notes)
+            .unwrap();
+        assert_eq!(store.plan_notes(a.id).unwrap(), None);
+        assert_eq!(store.plan_notes(b.id).unwrap(), Some(notes.clone()));
+        assert_eq!(store.steps(b.id).unwrap().len(), 3);
+        let again = store.save_plan_with_notes(&plan(b.id, 2, &["x", "y", "z"]), &notes);
+        assert!(again.unwrap_err().contains("cannot be planned"));
+        assert_eq!(
+            store.steps(b.id).unwrap().len(),
+            3,
+            "a refused save adds no steps"
+        );
+        assert_eq!(store.plan_notes(99).unwrap(), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn migrating_twice_is_a_no_op() {
         let (path, dir) = temp_db("twice");
         v1_database(&path);
         drop(Store::open(&path).unwrap());
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 6);
+        assert_eq!(user_version(&path), SCHEMA_VERSION);
         assert_eq!(store.list(None).unwrap().len(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1081,7 +1230,7 @@ CREATE TABLE steps (
         let (path, dir) = temp_db("v3");
         v3_database(&path);
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 6);
+        assert_eq!(user_version(&path), SCHEMA_VERSION);
         assert_eq!(checkin_count(&path), 1);
         assert_eq!(store.list(None).unwrap()[0].text, "v3 open");
         assert_eq!(store.steps(1).unwrap(), ["first step"]);
@@ -1094,7 +1243,7 @@ CREATE TABLE steps (
         v3_database(&path);
         drop(Store::open(&path).unwrap());
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 6);
+        assert_eq!(user_version(&path), SCHEMA_VERSION);
         assert_eq!(store.list(None).unwrap().len(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1121,7 +1270,7 @@ CREATE TABLE steps (
     fn a_fresh_database_has_the_checkins_table_with_its_checks() {
         let (path, dir) = temp_db("v4fresh");
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 6);
+        assert_eq!(user_version(&path), SCHEMA_VERSION);
         assert_eq!(checkin_count(&path), 1);
         let insert = |cols: &str, vals: &str| {
             store.conn.execute(
@@ -1213,7 +1362,7 @@ CREATE TABLE steps (
         let (path, dir) = temp_db("v2");
         v2_database(&path);
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 6);
+        assert_eq!(user_version(&path), SCHEMA_VERSION);
         let open = store.list(None).unwrap();
         assert_eq!(open.len(), 1);
         assert_eq!(open[0].text, "v2 open");
@@ -1230,7 +1379,7 @@ CREATE TABLE steps (
         v2_database(&path);
         drop(Store::open(&path).unwrap());
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 6);
+        assert_eq!(user_version(&path), SCHEMA_VERSION);
         assert_eq!(store.list(None).unwrap().len(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1415,7 +1564,7 @@ CREATE TABLE checkins (
         let (path, dir) = temp_db("v4");
         v4_database(&path);
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 6);
+        assert_eq!(user_version(&path), SCHEMA_VERSION);
         assert_eq!(store.list(None).unwrap()[0].text, "v4 open");
         assert_eq!(row(&store, 1), ("done".into(), Some(12), None));
         assert_eq!(closed_at(&store, 1), None);
@@ -1430,7 +1579,7 @@ CREATE TABLE checkins (
         v4_database(&path);
         drop(Store::open(&path).unwrap());
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 6);
+        assert_eq!(user_version(&path), SCHEMA_VERSION);
         assert_eq!(store.list(None).unwrap().len(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1452,7 +1601,7 @@ CREATE TABLE checkins (
     fn a_fresh_database_is_at_v5() {
         let (path, dir) = temp_db("v5fresh");
         drop(Store::open(&path).unwrap());
-        assert_eq!(user_version(&path), 6);
+        assert_eq!(user_version(&path), SCHEMA_VERSION);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1655,7 +1804,7 @@ CREATE TABLE checkins (
             .unwrap();
         }
         let store = Store::open(&path).unwrap();
-        assert_eq!(user_version(&path), 6);
+        assert_eq!(user_version(&path), SCHEMA_VERSION);
         assert_eq!(store.list(None).unwrap().len(), 1);
         assert!(store.groups().unwrap().is_empty());
         fs::remove_dir_all(dir).unwrap();

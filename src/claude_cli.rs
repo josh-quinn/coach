@@ -8,7 +8,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 use crate::anthropic::EFFORTS;
+use crate::interview::{self, Conversation, Turn};
 use crate::plan::{Planner, SYSTEM_PROMPT, parse_plans, response_schema, user_message};
+use crate::planner_prompts;
 use crate::store::{PlannedTask, Task};
 
 pub const TIMEOUT: Duration = Duration::from_secs(120);
@@ -71,8 +73,13 @@ impl ClaudeCliPlanner {
         self
     }
 
-    /// `--bare` is not used: it never reads the login, only an API key.
+    /// The arguments for `plan`.
     pub fn args(&self) -> Vec<String> {
+        self.args_for(&response_schema(), SYSTEM_PROMPT)
+    }
+
+    /// `--bare` is not used: it never reads the login, only an API key.
+    fn args_for(&self, schema: &Value, system: &str) -> Vec<String> {
         [
             "-p",
             "--model",
@@ -82,7 +89,7 @@ impl ClaudeCliPlanner {
             "--output-format",
             "json",
             "--json-schema",
-            &response_schema().to_string(),
+            &schema.to_string(),
             "--tools",
             "",
             "--no-session-persistence",
@@ -91,15 +98,20 @@ impl ClaudeCliPlanner {
             "",
             "--strict-mcp-config",
             "--system-prompt",
-            SYSTEM_PROMPT,
+            system,
         ]
         .map(str::to_string)
         .to_vec()
     }
 
+    #[cfg(test)]
     pub fn build_command(&self, dir: &Path) -> Command {
+        self.build_command_with(self.args(), dir)
+    }
+
+    fn build_command_with(&self, args: Vec<String>, dir: &Path) -> Command {
         let mut cmd = Command::new(&self.command);
-        cmd.args(self.args()).current_dir(dir);
+        cmd.args(args).current_dir(dir);
         let ambient = std::env::vars_os().filter_map(|(name, _)| name.into_string().ok());
         for name in names_to_remove(ambient) {
             cmd.env_remove(name);
@@ -107,9 +119,9 @@ impl ClaudeCliPlanner {
         cmd
     }
 
-    fn run(&self, input: &str, dir: &Path) -> Result<Finished, String> {
+    fn run(&self, args: Vec<String>, input: &str, dir: &Path) -> Result<Finished, String> {
         let mut child = self
-            .build_command(dir)
+            .build_command_with(args, dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -266,8 +278,19 @@ impl Drop for TempDir {
 impl Planner for ClaudeCliPlanner {
     fn plan(&self, tasks: &[Task]) -> Result<Vec<PlannedTask>, String> {
         let dir = TempDir::new()?;
-        let finished = self.run(&user_message(tasks), &dir.0)?;
+        let finished = self.run(self.args(), &user_message(tasks), &dir.0)?;
         parse_plans(&interpret(&finished)?)
+    }
+}
+
+impl Conversation for ClaudeCliPlanner {
+    /// Same child, same empty folder and same stripped environment as `plan`; only the schema,
+    /// the system prompt and the input differ.
+    fn next(&self, task: &Task, turns: &[Turn], questions_left: usize) -> Result<String, String> {
+        let dir = TempDir::new()?;
+        let args = self.args_for(&interview::turn_schema(), planner_prompts::SYSTEM_PROMPT);
+        let input = interview::user_message(task, turns, questions_left);
+        interpret(&self.run(args, &input, &dir.0)?)
     }
 }
 
@@ -309,6 +332,32 @@ mod tests {
             SYSTEM_PROMPT,
         ];
         assert_eq!(planner().args(), strings(&expected));
+    }
+
+    #[test]
+    fn the_interview_arguments_differ_from_plan_only_in_schema_and_prompt() {
+        let p = planner();
+        let args = p.args_for(&interview::turn_schema(), planner_prompts::SYSTEM_PROMPT);
+        let plan_args = p.args();
+        assert_eq!(args.len(), plan_args.len());
+        let differing: Vec<usize> = (0..args.len())
+            .filter(|&i| args[i] != plan_args[i])
+            .collect();
+        let at = |name: &str| plan_args.iter().position(|a| a == name).unwrap();
+        assert_eq!(
+            differing,
+            [at("--json-schema") + 1, at("--system-prompt") + 1]
+        );
+        assert_eq!(
+            args[at("--system-prompt") + 1],
+            planner_prompts::SYSTEM_PROMPT
+        );
+        assert_eq!(
+            args[at("--json-schema") + 1],
+            interview::turn_schema().to_string()
+        );
+        assert!(args.contains(&"--no-session-persistence".to_string()));
+        assert!(args.contains(&"--tools".to_string()));
     }
 
     #[test]

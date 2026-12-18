@@ -1327,7 +1327,7 @@ fn the_guide_lists_every_config_key_the_default_file_writes() {
         .filter(|l| !l.starts_with('#'))
         .filter_map(|l| l.split(':').next())
         .collect();
-    assert_eq!(keys.len(), 8, "{file}");
+    assert_eq!(keys.len(), 9, "{file}");
     for key in keys {
         assert!(
             guide.contains(&format!("\n  {key}\n")),
@@ -1711,5 +1711,58 @@ fn list_shows_id_time_group_and_text_with_the_time_in_the_owners_zone() {
     assert_eq!(w[3].len(), 3, "{out}");
     assert!(w[4].len() == 5 && &w[4][2..3] == ":", "{out}");
     assert_eq!(&w[5..], ["work/project-1", "create", "new", "document"]);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn plan_mode_default_flag_plans_exactly_like_plain_plan() {
+    let (root, _fake) = claude_root("mode-default", &envelope_for(&plans_for(&[1, 2, 3])), 0);
+    let out = coach(&root, &["plan", "--mode", "default"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(stdout(&out).ends_with("planned 3 tasks, about 60 min in all\n"));
+    assert!(!stdout(&out).contains("Planner mode"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn planner_mode_without_a_terminal_is_refused_and_changes_nothing() {
+    let (root, fake) = claude_root("mode-planner", &envelope_for(&plans_for(&[1, 2, 3])), 0);
+    let out = coach(&root, &["plan", "--mode=planner"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("planner mode needs a terminal"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!fake.dir.join("argv").exists(), "claude must not run");
+    nothing_planned(&root);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn without_a_terminal_plan_never_asks_even_if_the_setting_says_planner() {
+    let (root, _fake) = claude_root("mode-noask", &envelope_for(&plans_for(&[1, 2, 3])), 0);
+    let fake_cmd = fs::read_to_string(root.join("coach/config.yaml")).unwrap();
+    configure(&root, &format!("{fake_cmd}\nplan_mode: planner\n"));
+    let out = coach(&root, &["plan"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(!stdout(&out).contains("Planner mode or default mode?"));
+    assert!(stdout(&out).ends_with("planned 3 tasks, about 60 min in all\n"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_bad_mode_flag_or_plan_mode_setting_stops_plan_before_any_work() {
+    let (root, fake) = claude_root("mode-bad", &envelope_for(&plans_for(&[1, 2, 3])), 0);
+    let out = coach(&root, &["plan", "--mode", "both"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("--mode must be default or planner"));
+    let cfg = fs::read_to_string(root.join("coach/config.yaml")).unwrap();
+    configure(&root, &format!("{cfg}\nplan_mode: ask\n"));
+    let out = coach(&root, &["plan"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("plan_mode must be default or planner"));
+    assert!(!fake.dir.join("argv").exists(), "claude must not run");
+    nothing_planned(&root);
     fs::remove_dir_all(root).unwrap();
 }

@@ -5,8 +5,13 @@ mod config;
 mod focus;
 mod help;
 mod interactive;
+mod interview;
+mod interview_ui;
 mod morning;
 mod plan;
+mod plan_mode;
+mod planner_prompts;
+mod select;
 mod store;
 mod style;
 mod when;
@@ -19,7 +24,9 @@ use std::time::Duration;
 use anthropic::AnthropicPlanner;
 use claude_cli::ClaudeCliPlanner;
 use config::{Backend, Config};
+use interview::Conversation;
 use morning::MorningError;
+use plan_mode::PlanMode;
 use store::{SkipReason, Store};
 use style::{ColorFlag, Env, Style, decide};
 
@@ -27,17 +34,40 @@ use style::{ColorFlag, Env, Style, decide};
 enum Command {
     Help(Option<&'static str>),
     Version,
-    Add { text: String, group: Option<String> },
-    AddInteractive { group: Option<String> },
-    List { group: Option<String> },
-    Done { id: i64, took: Option<i64> },
-    Skip { id: i64, reason: SkipReason },
-    Plan { group: Option<String> },
+    Add {
+        text: String,
+        group: Option<String>,
+    },
+    AddInteractive {
+        group: Option<String>,
+    },
+    List {
+        group: Option<String>,
+    },
+    Done {
+        id: i64,
+        took: Option<i64>,
+    },
+    Skip {
+        id: i64,
+        reason: SkipReason,
+    },
+    Plan {
+        group: Option<String>,
+        mode: Option<PlanMode>,
+    },
     Show(i64),
     Morning,
-    Today { group: Option<String> },
-    Move { id: i64, group: Option<String> },
-    Groups { names: bool },
+    Today {
+        group: Option<String>,
+    },
+    Move {
+        id: i64,
+        group: Option<String>,
+    },
+    Groups {
+        names: bool,
+    },
     Completions(String),
 }
 
@@ -65,7 +95,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
     match doc.name {
         "add" => parse_add(rest),
         "list" => parse_scoped(doc, rest, |group| Command::List { group }),
-        "plan" => parse_scoped(doc, rest, |group| Command::Plan { group }),
+        "plan" => parse_plan(doc, rest),
         "morning" => no_arguments(doc, rest, Command::Morning),
         "today" => parse_scoped(doc, rest, |group| Command::Today { group }),
         "groups" => match rest {
@@ -156,6 +186,58 @@ fn parse_scoped(
             doc.usage()
         )),
     }
+}
+
+/// `plan` takes `--group PATH` and `--mode default|planner`, in either order.
+fn parse_plan(doc: &help::CommandDoc, rest: &[String]) -> Result<Command, String> {
+    let usage_error = || {
+        format!(
+            "plan takes only --group PATH and --mode default|planner\nusage: {}",
+            doc.usage()
+        )
+    };
+    let (mut group, mut mode, mut words) = (None, None, rest);
+    while !words.is_empty() {
+        if let Some(value) = mode_value(words)? {
+            if mode.replace(value.0).is_some() {
+                return Err("--mode was given twice".to_string());
+            }
+            words = &words[value.1..];
+        } else {
+            let (found, tail) = take_group(words)?;
+            if found.is_none() || group.is_some() {
+                return Err(usage_error());
+            }
+            group = found;
+            words = tail;
+        }
+    }
+    Ok(Command::Plan { group, mode })
+}
+
+/// Reads `--mode VALUE` or `--mode=VALUE` at the start of `words`, with the words it used.
+fn mode_value(words: &[String]) -> Result<Option<(PlanMode, usize)>, String> {
+    let bad = |v: &str| {
+        format!(
+            "--mode must be {} or {}, not {v:?}",
+            PlanMode::CHOICES[0],
+            PlanMode::CHOICES[1]
+        )
+    };
+    let (raw, used) = match words {
+        [flag] if flag == "--mode" => {
+            return Err("--mode needs a value\nexample: --mode planner".to_string());
+        }
+        [flag, value, ..] if flag == "--mode" => (value.as_str(), 2),
+        [first, ..] if first.starts_with("--mode=") => (&first["--mode=".len()..], 1),
+        _ => return Ok(None),
+    };
+    PlanMode::CHOICES
+        .contains(&raw)
+        .then(|| PlanMode::parse(raw))
+        .flatten()
+        .map(|mode| Some((mode, used)))
+        .ok_or_else(|| bad(raw))
 }
 
 fn parse_move(args: &[String]) -> Result<Command, String> {
@@ -389,14 +471,35 @@ fn show(store: &Store, id: i64, style: &Style) -> Result<String, String> {
         .enumerate()
         .map(|(i, step)| format!("{} {step}", style.id(&format!("{}.", i + 1))))
         .collect();
-    Ok(format!(
+    let mut text = format!(
         "{title}\n{} {}\n{} P{priority}\n{} ~{estimate} min\n\n{}",
         style.meta("slot:"),
         slot.as_str(),
         style.meta("priority:"),
         style.meta("estimate:"),
         steps.join("\n")
-    ))
+    );
+    if let Some(notes) = store.plan_notes(id)? {
+        text.push_str(&format!(
+            "\n\n{} {}\n{} {}",
+            style.meta("if-then:"),
+            notes.if_then,
+            style.meta("if it goes wrong:"),
+            notes.obstacle_plan
+        ));
+    }
+    Ok(text)
+}
+
+fn claude_planner(config: &Config) -> Result<ClaudeCliPlanner, String> {
+    let mut planner = ClaudeCliPlanner::new(&config.claude_command, &config.model, &config.effort)?;
+    if let Some(ms) = std::env::var("COACH_INTERNAL_CLAUDE_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        planner = planner.with_timeout(Duration::from_millis(ms));
+    }
+    Ok(planner)
 }
 
 fn plan_command(
@@ -407,17 +510,7 @@ fn plan_command(
     style: &Style,
 ) -> Result<String, String> {
     match config.backend()? {
-        Backend::Claude => {
-            let mut planner =
-                ClaudeCliPlanner::new(&config.claude_command, &config.model, &config.effort)?;
-            if let Some(ms) = std::env::var("COACH_INTERNAL_CLAUDE_TIMEOUT_MS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-            {
-                planner = planner.with_timeout(Duration::from_millis(ms));
-            }
-            plan::run(store, &planner, group, style)
-        }
+        Backend::Claude => plan::run(store, &claude_planner(config)?, group, style),
         Backend::Api => {
             let key = key
                 .filter(|k| !k.is_empty())
@@ -427,6 +520,86 @@ fn plan_command(
             plan::run(store, &planner, group, style)
         }
     }
+}
+
+/// Builds the backend the interview talks to, the same way `plan` builds its own.
+fn conversation(config: &Config, key: Option<String>) -> Result<Box<dyn Conversation>, String> {
+    match config.backend()? {
+        Backend::Claude => Ok(Box::new(claude_planner(config)?)),
+        Backend::Api => {
+            let key = key
+                .filter(|k| !k.is_empty())
+                .ok_or("set ANTHROPIC_API_KEY to use plan")?;
+            Ok(Box::new(AnthropicPlanner::new(
+                &config.api_url,
+                &config.model,
+                &config.effort,
+                &key,
+            )?))
+        }
+    }
+}
+
+/// Planner mode: tick tasks, then an interview and an editable plan for each, saved one at a time.
+fn planner_command(
+    store: &Store,
+    group: Option<&str>,
+    chooser: &dyn select::Chooser,
+    conversation: &dyn Conversation,
+    ui: &dyn interview::Ui,
+    style: &Style,
+) -> Result<String, String> {
+    let tasks = store.unplanned(group)?;
+    if tasks.is_empty() {
+        return Ok("nothing to plan right now. Every open task already has a plan.".to_string());
+    }
+    let chosen = select::choose_tasks(&tasks, chooser)?;
+    if chosen.is_empty() {
+        return Ok("nothing chosen, so nothing changed.".to_string());
+    }
+    let (mut lines, mut minutes, mut skipped) = (Vec::new(), 0, 0);
+    for task in &chosen {
+        println!("\nTask {}: {}", task.id, task.text);
+        let outcome = interview::interview_task(task, conversation, ui).map_err(|e| {
+            format!(
+                "{e}{}",
+                if lines.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({} saved before this one)", lines.len())
+                }
+            )
+        })?;
+        match outcome {
+            interview::Outcome::Save(proposal) => {
+                store.save_plan_with_notes(&proposal.plan, &proposal.notes)?;
+                minutes += proposal.plan.estimate_min;
+                lines.push(format!(
+                    "{}  {}  {}  {}  {}",
+                    style.id(&proposal.plan.id.to_string()),
+                    style.meta(&format!("P{}", proposal.plan.priority)),
+                    style.meta(proposal.plan.slot.as_str()),
+                    style.meta(&format!("~{} min", proposal.plan.estimate_min)),
+                    proposal.plan.steps[0].trim()
+                ));
+            }
+            interview::Outcome::Skip => skipped += 1,
+            interview::Outcome::Stop => break,
+        }
+    }
+    lines.push(match (lines.len(), skipped) {
+        (0, _) => "nothing was saved.".to_string(),
+        (n, 0) => format!("planned {n} task{}, about {minutes} min in all", plural(n)),
+        (n, s) => format!(
+            "planned {n} task{}, about {minutes} min in all ({s} skipped)",
+            plural(n)
+        ),
+    });
+    Ok(lines.join("\n"))
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
 }
 
 fn today_command(
@@ -564,7 +737,30 @@ fn main() -> ExitCode {
         Command::Completions(shell) => completions::script(&shell)
             .map(|text| text.trim_end().to_string())
             .ok_or_else(|| format!("no completions for {shell}")),
-        Command::Plan { group } => open().and_then(|(config, store)| {
+        Command::Plan { group, mode } => open().and_then(|(config, store)| {
+            let mode = plan_mode::choose(
+                mode,
+                config.plan_mode()?,
+                io::stdin().is_terminal(),
+                |configured| plan_mode::ask(&mut io::stdin().lock(), &mut io::stdout(), configured),
+            )
+            .map_err(|e| e.to_string())?;
+            if mode == PlanMode::Planner {
+                if !(io::stdin().is_terminal() && io::stdout().is_terminal()) {
+                    return Err("planner mode needs a terminal; \
+                                run coach plan --mode default"
+                        .to_string());
+                }
+                let conversation = conversation(&config, std::env::var("ANTHROPIC_API_KEY").ok())?;
+                return planner_command(
+                    &store,
+                    group.as_deref(),
+                    &select::Terminal,
+                    conversation.as_ref(),
+                    &interview_ui::Terminal,
+                    style,
+                );
+            }
             plan_command(
                 &config,
                 &store,
@@ -602,6 +798,7 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use crate::store;
+    use crate::store::Task;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -621,6 +818,246 @@ mod tests {
         assert_eq!(parse(&args(&["--help"])), Ok(Command::Help(None)));
         assert_eq!(parse(&args(&["-h"])), Ok(Command::Help(None)));
         assert_eq!(parse(&args(&["help"])), Ok(Command::Help(None)));
+    }
+
+    #[test]
+    fn plan_takes_group_and_mode_in_either_order() {
+        let plan = |group: Option<&str>, mode| Command::Plan {
+            group: group.map(String::from),
+            mode,
+        };
+        assert_eq!(parse(&args(&["plan"])), Ok(plan(None, None)));
+        assert_eq!(
+            parse(&args(&["plan", "--mode", "planner"])),
+            Ok(plan(None, Some(PlanMode::Planner)))
+        );
+        assert_eq!(
+            parse(&args(&["plan", "--mode=default", "--group", "work"])),
+            Ok(plan(Some("work"), Some(PlanMode::Default)))
+        );
+        assert_eq!(
+            parse(&args(&["plan", "--group=work", "--mode", "planner"])),
+            Ok(plan(Some("work"), Some(PlanMode::Planner)))
+        );
+    }
+
+    /// Ticks the given positions, or cancels with `None`.
+    struct Ticks(Option<Vec<usize>>);
+
+    impl select::Chooser for Ticks {
+        fn pick(&self, _: &[String]) -> Result<Option<Vec<usize>>, String> {
+            Ok(self.0.clone())
+        }
+        fn confirm(&self, _: &str) -> Result<bool, String> {
+            Ok(true)
+        }
+    }
+
+    /// Always proposes the same plan; counts its calls.
+    struct Proposes(std::cell::Cell<usize>);
+
+    impl Conversation for Proposes {
+        fn next(&self, task: &Task, _: &[interview::Turn], _: usize) -> Result<String, String> {
+            self.0.set(self.0.get() + 1);
+            Ok(serde_json::json!({
+                "kind": "proposal", "question": "", "priority": 2, "slot": "after",
+                "estimate_min": 15,
+                "steps": [format!("open {}", task.text), "do the main part", "put it away"],
+                "if_then": "If it is 7pm, then I start.",
+                "obstacle_plan": "If I drift, then I set a timer."
+            })
+            .to_string())
+        }
+    }
+
+    /// Saves each proposal as it is, except that it can skip or stop at a given task.
+    struct Decides {
+        skip: Option<i64>,
+        stop: Option<i64>,
+    }
+
+    impl interview::Ui for Decides {
+        fn thinking(&self) {}
+        fn ask(&self, _: &str) -> Result<Option<String>, String> {
+            Ok(Some("ok".into()))
+        }
+        fn review(
+            &self,
+            p: &interview::Proposal,
+            _: &dyn Fn(&interview::Proposal) -> Result<(), String>,
+        ) -> Result<interview::Review, String> {
+            Ok(match p.plan.id {
+                id if Some(id) == self.skip => interview::Review::Skip,
+                id if Some(id) == self.stop => interview::Review::Stop,
+                _ => interview::Review::Save(p.clone()),
+            })
+        }
+    }
+
+    fn planner(
+        store: &Store,
+        ticks: Option<Vec<usize>>,
+        ui: &Decides,
+    ) -> (Result<String, String>, usize) {
+        let model = Proposes(std::cell::Cell::new(0));
+        let got = planner_command(store, None, &Ticks(ticks), &model, ui, &Style::PLAIN);
+        (got, model.0.get())
+    }
+
+    #[test]
+    fn planner_mode_with_nothing_to_plan_or_nothing_chosen_changes_nothing() {
+        let (store, dir) = temp_store("planner-empty");
+        let none = Decides {
+            skip: None,
+            stop: None,
+        };
+        let (got, calls) = planner(&store, None, &none);
+        assert!(got.unwrap().contains("nothing to plan"));
+        store.add("a", None).unwrap();
+        let (got, calls_after) = planner(&store, None, &none);
+        assert_eq!(got.unwrap(), "nothing chosen, so nothing changed.");
+        assert_eq!((calls, calls_after), (0, 0), "the model is not called");
+        assert_eq!(store.unplanned(None).unwrap().len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn planner_mode_saves_each_chosen_task_with_its_notes_and_leaves_the_rest() {
+        let (store, dir) = temp_store("planner-save");
+        for text in ["a", "b", "c"] {
+            store.add(text, None).unwrap();
+        }
+        let (got, calls) = planner(
+            &store,
+            Some(vec![0, 2]),
+            &Decides {
+                skip: None,
+                stop: None,
+            },
+        );
+        let got = got.unwrap();
+        assert!(
+            got.ends_with("planned 2 tasks, about 30 min in all"),
+            "{got}"
+        );
+        assert!(
+            got.starts_with("1  P2  after  ~15 min  open a\n3  P2"),
+            "{got}"
+        );
+        assert_eq!(calls, 2);
+        assert_eq!(store.unplanned(None).unwrap().len(), 1);
+        let shown = show(&store, 3, &Style::PLAIN).unwrap();
+        assert!(
+            shown.contains("if-then: If it is 7pm, then I start."),
+            "{shown}"
+        );
+        assert_eq!(store.steps(1).unwrap().len(), 3);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn skipping_leaves_a_task_unplanned_and_stopping_keeps_what_was_saved() {
+        let (store, dir) = temp_store("planner-stop");
+        for text in ["a", "b", "c"] {
+            store.add(text, None).unwrap();
+        }
+        let ticks = Some(vec![0, 1, 2]);
+        let (got, _) = planner(
+            &store,
+            ticks.clone(),
+            &Decides {
+                skip: Some(2),
+                stop: None,
+            },
+        );
+        let got = got.unwrap();
+        assert!(
+            got.ends_with("planned 2 tasks, about 30 min in all (1 skipped)"),
+            "{got}"
+        );
+        assert_eq!(store.unplanned(None).unwrap().len(), 1);
+        let (store2, dir2) = temp_store("planner-stop2");
+        for text in ["a", "b", "c"] {
+            store2.add(text, None).unwrap();
+        }
+        let (got, calls) = planner(
+            &store2,
+            ticks,
+            &Decides {
+                skip: None,
+                stop: Some(2),
+            },
+        );
+        assert!(
+            got.unwrap()
+                .ends_with("planned 1 task, about 15 min in all")
+        );
+        assert_eq!(calls, 2, "stopping ends the run");
+        assert_eq!(store2.unplanned(None).unwrap().len(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(dir2).unwrap();
+    }
+
+    #[test]
+    fn a_failing_interview_stops_the_run_and_says_how_many_were_saved() {
+        struct FailsOnSecond(std::cell::Cell<usize>);
+        impl Conversation for FailsOnSecond {
+            fn next(
+                &self,
+                t: &Task,
+                turns: &[interview::Turn],
+                left: usize,
+            ) -> Result<String, String> {
+                self.0.set(self.0.get() + 1);
+                if self.0.get() == 2 {
+                    return Err("claude took longer than 120 seconds".into());
+                }
+                Proposes(std::cell::Cell::new(0)).next(t, turns, left)
+            }
+        }
+        let (store, dir) = temp_store("planner-fail");
+        for text in ["a", "b"] {
+            store.add(text, None).unwrap();
+        }
+        let err = planner_command(
+            &store,
+            None,
+            &Ticks(Some(vec![0, 1])),
+            &FailsOnSecond(std::cell::Cell::new(0)),
+            &Decides {
+                skip: None,
+                stop: None,
+            },
+            &Style::PLAIN,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            "claude took longer than 120 seconds (1 saved before this one)"
+        );
+        assert_eq!(store.unplanned(None).unwrap().len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn plan_rejects_a_bad_or_repeated_mode_and_stray_words() {
+        for (words, want) in [
+            (&["plan", "--mode"][..], "--mode needs a value"),
+            (
+                &["plan", "--mode", "p"],
+                "--mode must be default or planner",
+            ),
+            (
+                &["plan", "--mode=Planner"],
+                "--mode must be default or planner",
+            ),
+            (&["plan", "--mode", "default", "--mode", "planner"], "twice"),
+            (&["plan", "--group", "a", "--group", "b"], "takes only"),
+            (&["plan", "extra"], "takes only"),
+        ] {
+            let err = parse(&args(words)).unwrap_err();
+            assert!(err.contains(want), "{words:?}: {err}");
+        }
     }
 
     #[test]
@@ -1003,6 +1440,35 @@ mod tests {
             "{err}"
         );
         assert!(split(&["--color=", "list"]).is_err());
+    }
+
+    #[test]
+    fn show_prints_planner_notes_only_when_the_task_has_them() {
+        let (store, dir) = planned_store("show-notes");
+        let plain = show(&store, 1, &Style::PLAIN).unwrap();
+        assert!(!plain.contains("if-then:"), "{plain}");
+        store.add("pay rent", None).unwrap();
+        let plan = store::PlannedTask {
+            id: 2,
+            priority: 1,
+            slot: store::Slot::After,
+            estimate_min: 20,
+            steps: vec!["open the bank".into(), "pay".into(), "save receipt".into()],
+        };
+        let notes = store::PlanNotes {
+            if_then: "If it is 7pm, then I open the bank app".into(),
+            obstacle_plan: "If I get distracted, then I set a 5 minute timer".into(),
+        };
+        store.save_plan_with_notes(&plan, &notes).unwrap();
+        let got = show(&store, 2, &Style::PLAIN).unwrap();
+        assert!(
+            got.ends_with(
+                "\n\nif-then: If it is 7pm, then I open the bank app\n\
+                 if it goes wrong: If I get distracted, then I set a 5 minute timer"
+            ),
+            "{got}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn planned_store(name: &str) -> (Store, PathBuf) {

@@ -3,7 +3,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use ureq::Agent;
 
+use crate::interview::{self, Conversation, Turn};
 use crate::plan::{Planner, SYSTEM_PROMPT, parse_plans, response_schema, user_message};
+use crate::planner_prompts;
 use crate::store::{PlannedTask, Task};
 
 const API_VERSION: &str = "2026-10-21";
@@ -38,15 +40,16 @@ impl AnthropicPlanner {
     }
 }
 
-impl Planner for AnthropicPlanner {
-    fn plan(&self, tasks: &[Task]) -> Result<Vec<PlannedTask>, String> {
+impl AnthropicPlanner {
+    /// Posts one Messages API request and returns the reply's text.
+    fn post(&self, body: Value) -> Result<String, String> {
         let agent: Agent = Agent::config_builder()
             .timeout_global(Some(TIMEOUT))
             .max_redirects(0)
             .http_status_as_error(false)
             .build()
             .into();
-        let body = request_body(&self.model, &self.effort, tasks).to_string();
+        let body = body.to_string();
         let mut response = agent
             .post(&self.endpoint)
             .header("x-api-key", &self.key)
@@ -62,7 +65,26 @@ impl Planner for AnthropicPlanner {
         if status != 200 {
             return Err(http_error(status, &text));
         }
-        parse_plans(&extract_text(&text)?)
+        extract_text(&text)
+    }
+}
+
+impl Planner for AnthropicPlanner {
+    fn plan(&self, tasks: &[Task]) -> Result<Vec<PlannedTask>, String> {
+        parse_plans(&self.post(request_body(&self.model, &self.effort, tasks))?)
+    }
+}
+
+impl Conversation for AnthropicPlanner {
+    fn next(&self, task: &Task, turns: &[Turn], questions_left: usize) -> Result<String, String> {
+        let message = interview::user_message(task, turns, questions_left);
+        self.post(body_for(
+            &self.model,
+            &self.effort,
+            planner_prompts::SYSTEM_PROMPT,
+            &interview::turn_schema(),
+            &message,
+        ))
     }
 }
 
@@ -86,14 +108,24 @@ pub fn check_api_url(url: &str) -> Result<(), String> {
 }
 
 pub fn request_body(model: &str, effort: &str, tasks: &[Task]) -> Value {
+    body_for(
+        model,
+        effort,
+        SYSTEM_PROMPT,
+        &response_schema(),
+        &user_message(tasks),
+    )
+}
+
+fn body_for(model: &str, effort: &str, system: &str, schema: &Value, message: &str) -> Value {
     json!({
         "model": model,
         "max_tokens": MAX_TOKENS,
-        "system": SYSTEM_PROMPT,
-        "messages": [{"role": "user", "content": user_message(tasks)}],
+        "system": system,
+        "messages": [{"role": "user", "content": message}],
         "output_config": {
             "effort": effort,
-            "format": {"type": "json_schema", "schema": response_schema()}
+            "format": {"type": "json_schema", "schema": schema}
         }
     })
 }
@@ -312,6 +344,39 @@ mod tests {
         assert_eq!(
             sent,
             request_body("claude-sonnet-5-5", "medium", &[task(1, "pay rent")])
+        );
+        assert!(!body.contains(KEY));
+    }
+
+    #[test]
+    fn an_interview_turn_posts_the_conversation_with_the_interview_prompt_and_schema() {
+        let reply = serde_json::json!({
+            "type": "message", "role": "assistant", "stop_reason": "end_turn",
+            "content": [{"type": "text", "text": "{\"kind\":\"question\"}"}]
+        });
+        let (url, rx) = stub("200 OK", reply.to_string());
+        let planner = AnthropicPlanner::new(&url, "claude-sonnet-5-5", "medium", KEY).unwrap();
+        let turns = [interview::Turn {
+            from: interview::Speaker::Person,
+            text: "after dinner".into(),
+        }];
+        let text = planner.next(&task(1, "pay rent"), &turns, 4).unwrap();
+        assert_eq!(text, "{\"kind\":\"question\"}");
+        let request = rx.recv().unwrap();
+        let (head, body) = request.split_once("\r\n\r\n").unwrap();
+        assert!(
+            head.to_ascii_lowercase()
+                .contains(&format!("x-api-key: {}", KEY.to_ascii_lowercase()))
+        );
+        let sent: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(sent["system"], planner_prompts::SYSTEM_PROMPT);
+        assert_eq!(
+            sent["output_config"]["format"]["schema"],
+            interview::turn_schema()
+        );
+        assert_eq!(
+            sent["messages"][0]["content"],
+            serde_json::Value::String(interview::user_message(&task(1, "pay rent"), &turns, 4))
         );
         assert!(!body.contains(KEY));
     }

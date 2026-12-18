@@ -8,6 +8,15 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- The database file is now readable by its owner only (mode 0600), including an existing one.
+- `coach plan` asks planner mode or default mode at a terminal. `--mode default|planner` and the
+  `plan_mode` config key control it. Default mode is unchanged and nothing is asked without a
+  terminal. Planner mode shows unplanned tasks as a space-bar multi-select
+  (`inquire` crate, ADR 0011) and asks before more than 3 are ticked. Then it interviews you about
+  each ticked task (up to 5 questions, one at a time), proposes a plan with an if-then cue, an
+  obstacle plan, steps, estimate and priority, lets you edit it, and saves each task when you
+  confirm. Schema version 7 adds the two notes; `coach show` prints them. Your answers are sent
+  to Claude along with the task text.
 - `coach --version` and `coach --help`.
 - `coach add <text>` and `coach list`, backed by one SQLite file and a hand-edited
   `config.yaml` created on first run.
