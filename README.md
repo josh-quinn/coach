@@ -89,6 +89,31 @@ never writes the key to the config file or the database, and never prints it. Wi
 key, `plan` stops before it makes any network call. coach never switches between the two
 backends by itself.
 
+At a terminal, `plan` first asks "Planner mode or default mode?" (type `p` or `d`; Enter takes
+the `plan_mode` setting; Ctrl-D takes default mode). Default mode is everything described above.
+Planner mode is designed in [ADR 0010](docs/adr/0010-add-a-planner-mode-to-plan.md) and
+[ADR 0012](docs/adr/0012-send-the-whole-transcript-on-every-interview-turn.md). It shows your tasks
+without a plan as a list (space ticks, Enter confirms, Esc cancels). If you tick more than 3, it
+asks "Are you sure?" and explains that working memory is limited and that 3 is coach's default, not
+a research threshold; you can keep going. Then, for each ticked task, coach asks up to 5 short
+questions, one at a time: a first action small enough to start in under 2 minutes, when and where
+you could do it, how long it will really take, and what is likely to get in the way. It then
+proposes a plan with an if-then cue ("If it is 7pm, then I open the bank app"), a plan for the
+obstacle, 3 to 7 steps, an estimate and a priority. You can save it, edit any part (the same checks
+as default mode apply), skip the task, or stop; each task is saved as soon as you confirm it, and
+`coach show` prints the cue and the obstacle plan. Esc at a question stops the run, and what you
+saved stays saved. It needs a terminal. The questions are a task-planning aid. They are not therapy,
+and nothing here shows the method works for you; see the References for what the research does and
+does not cover.
+
+All the wording that steers the interview, and the note shown before "Are you sure?", is in one file,
+[`src/planner_prompts.rs`](src/planner_prompts.rs). Each rule ends with a tag: `[row N]` names the row of
+the [evidence table](docs/research/adhd-planner-evidence.md) behind it, and `[design choice]` means no
+research supports it (rows 5 and 8 of the table are design choices too, and no study of if-then plans for
+adults with ADHD in daily life was found). A test checks that every rule has a tag and that every row it
+names exists. The owner approved the wording on 2026-12-18. No clinician or researcher has reviewed it. `--mode default` or `--mode planner`
+skips the question. Without a terminal (a pipe or a script) `plan` runs default mode and never asks.
+
 If a reply fails coach's checks, or the call fails, no task changes and you can run `plan`
 again. Tasks you added after a run wait for the next one.
 
@@ -136,7 +161,8 @@ Check-in answers stay on this machine, in the same SQLite file as your tasks. Th
 and `today` use no AI and no network.
 
 When `plan` runs, each task's id and text are sent to Anthropic, together with coach's
-instructions. With the default backend they go through Claude Code under your login. With
+instructions. In planner mode your answers to the interview questions are sent too, and the
+whole conversation about a task is sent again on each turn. With the default backend they go through Claude Code under your login. With
 `backend: api` they go straight to the API. Nothing else is sent: no names, emails, file paths or settings. Every other
 command works offline and sends nothing.
 
@@ -155,8 +181,34 @@ that is missing takes its default.
 | `api_url` | `https://api.anthropic.com` | the API address; plain `http` is allowed only for `127.0.0.1` or `localhost` |
 | `utc_offset_minutes` | `0` | minutes added to UTC for the day `today` uses and the times `list` shows, -720 to 840. Ireland: `0` in winter, `60` in summer. Change it by hand when the clocks change |
 | `focus_count` | `3` | the most tasks `today` shows, 1 to 5 |
+| `plan_mode` | `default` | the answer `plan` suggests when it asks planner mode or default mode: `default` or `planner`. see Planning |
 
 Set `TOOLS_CONFIG` to use another config root. Tasks live in one SQLite file.
+
+## References
+
+Research behind the planned planner mode ([ADR 0010](docs/adr/0010-add-a-planner-mode-to-plan.md),
+[evidence table](docs/research/adhd-planner-evidence.md)). coach is a task tool, not a treatment, and
+makes no claim that it helps with ADHD. Each note reflects the paper's abstract; full texts were not
+read, and the evidence table lists the figures that remain unverified.
+
+- Gollwitzer & Sheeran (2006), [Implementation intentions and goal achievement](https://doi.org/10.1016/S0065-2601(06)38002-1). Meta-analysis of 94 tests: if-then plans raised goal attainment (d = .65). General population, not ADHD-specific.
+- Gawrilow & Gollwitzer (2008), [Implementation intentions facilitate response inhibition in children with ADHD](https://doi.org/10.1007/s10608-007-9150-1). Two lab studies with children; not adults, not daily tasks.
+- Gawrilow, Gollwitzer & Oettingen (2011), [If-then plans benefit executive functions in children with ADHD](https://doi.org/10.1521/jscp.2011.30.6.616). Two studies with children on a shifting task and maths problems.
+- Altgassen et al. (2026), [Episodic future thinking and everyday prospective memory in adults with ADHD](https://pubmed.ncbi.nlm.nih.gov/41684048/). Imagining an action helped adults follow through, but not once verbal ability was controlled; this is not an if-then plan.
+- Safren et al. (2010), [CBT vs relaxation for medication-treated adults with ADHD](https://pubmed.ncbi.nlm.nih.gov/20736471/). RCT of 86 adults; a clinician-led therapy package, not any single technique.
+- Solanto et al. (2010), [Efficacy of meta-cognitive therapy for adult ADHD](https://pubmed.ncbi.nlm.nih.gov/20231319/). RCT of 88 adults; group therapy on time management, organisation and planning; a whole programme, not step-splitting alone.
+- Van der Oord et al. (2020), [Cognitive behavioral planning intervention for college students with ADHD](https://pubmed.ncbi.nlm.nih.gov/29998770/). RCT of 58 students; one modest effect (inattention), other gains in both groups.
+- Field et al. (2013), [Assessing the impact of ADHD coaching services on university students' learning skills, self-regulation, and well-being](https://eric.ed.gov/?id=EJ1026813). Randomised, students, human coaches, self-report scales.
+- Prevatt & Yelland (2015), [An empirical evaluation of ADHD coaching in college students](https://pubmed.ncbi.nlm.nih.gov/23509112/). 148 students, not randomised, novice human coaches; the authors call for a randomised trial.
+- Cowan (2001), [The magical number 4 in short-term memory](https://doi.org/10.1017/S0140525X01003922). Proposes a capacity limit of about 4 items; the figure is debated and not specific to ADHD.
+- Kasper, Alderson & Hudec (2012), [Working memory deficits in children with ADHD](https://pubmed.ncbi.nlm.nih.gov/22917740/). Meta-analysis: large deficits in children.
+- Alderson et al. (2013), [ADHD and working memory in adults](https://pubmed.ncbi.nlm.nih.gov/23688211/). Meta-analysis of 38 studies: moderate deficits that persist in adults. Group differences only; it does not test list length.
+- Sonuga-Barke (2003), [The dual pathway model of AD/HD](https://pubmed.ncbi.nlm.nih.gov/14624804/). A theory that delay aversion and executive dysfunction are separate routes; theory, not a trial.
+- Sjöwall et al. (2013), [Multiple deficits in ADHD](https://pubmed.ncbi.nlm.nih.gov/23061803/). 102 children with ADHD did not differ from controls on delay aversion, so the theory has mixed support.
+- Noreika, Falter & Rubia (2013), [Timing deficits in ADHD](https://pubmed.ncbi.nlm.nih.gov/23022430/). Review of lab timing tasks; it does not measure how long chores take.
+
+No study was found on task breakdown or first-step size in ADHD, or on if-then plans for adults in daily life.
 
 ## Develop
 

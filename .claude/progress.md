@@ -37,6 +37,23 @@ still to come from the owner.
   `/` would collide with tasks like "/etc fix"); paths lowercased, trimmed, no empty segments. Tab completion wanted in
   add -i and for --group in shells.
 
+- 2026-12-18 planner mode (owner answers): coach drives interview turns itself (works with both backends, fake client in tests);
+  `inquire` crate for the space-bar multi-select; research and design first, no code this session. Warning above 3 tasks is a
+  design choice (matches focus_count), not a research threshold. ADR 0010 (Proposed). Evidence: docs/research/adhd-planner-evidence.md.
+- plan-mode-prompt: until the planner feature lands, choosing planner mode (prompt or `--mode planner`) exits 1 with "planner mode is not built yet"
+  and changes nothing. Ctrl-D at the question means default mode; Enter means the `plan_mode` setting; three unreadable answers is an error.
+  A bad `plan_mode` setting stops `plan` even without a terminal, like a bad `backend`. The prompt uses plain stdin (no new crate).
+- plan-multiselect: the warning threshold is a fixed 3 (ADR 0010), not the `focus_count` setting. "Are you sure?" defaults to no; no or Esc
+  returns to the list, Esc on the list cancels with nothing changed. Planner mode needs stdin and stdout to be terminals, else exit 1.
+  Until plan-interview lands it prints the chosen ids and saves nothing (exit 0). inquire: default features off, crossterm only (ADR 0011).
+- plan-interview: coach sends the whole transcript every turn (no `--resume`); ADR 0012 supersedes that clause of ADR 0010. Max 5 questions per
+  task, a sixth question is an error. One flat turn schema (`kind` question|proposal, all fields required). Each task is saved in its own transaction;
+  Esc at a question or "Stop here" ends the run, "Skip" leaves one task unplanned. Priority and slot come from the model; the user can edit
+  if-then, steps, estimate, obstacle plan and priority (not slot). Schema v7 = two nullable TEXT columns (if_then, obstacle_plan).
+- plan-prompts-review: the owner approved the interview and short-list wording in src/planner_prompts.rs on 2026-12-18, as it stood, including the examples
+  in questions and the [row 3] tag. No clinician or researcher review has happened and none is arranged; do not describe the wording as clinically reviewed.
+  ADR 0010 is now Accepted.
+
 ## Open questions
 - groups: tab completion inside `add -i` needs a line editor (rustyline crate: new dependency, needs a reason and
   `cargo deny check`; stdlib cannot do it). OK to add it, or ship groups first and do completion after?
@@ -297,3 +314,48 @@ scores, and ask one question: what helped?
   on the shell, so plain `make check` passes even with ANTHROPIC_CUSTOM_HEADERS set. Still open: weekly-review; repo-setup
   still passes:false though its acceptance exits 0 (not flipped); focus-picker description says Claude words suggestions
   but a fixed table does; plan untested against the live API; Linux release build unseen.
+- 2026-12-18 planner-design: researched ADHD evidence (search summaries only, not yet read in full), wrote evidence table, ADR 0010, queued 5 features. No code. Gotcha: the Field 2013 link in the table is wrong (search returned the Prevatt URL). Next: planner-research-gaps.
+- 2026-12-18 planner-research-gaps: checked every evidence row against abstracts (PubMed, Crossref, OpenAlex, ERIC); publisher pages
+  (PsycNet, JAMA, SAGE, Guilford) returned 403, so no full text was read. Fixed: Field 2013 link (now ERIC EJ1026813, a randomised trial in
+  JPED), Cowan link (pointed at a 2024 paper), Sonuga-Barke link (pointed at Sjowall 2013, which found no delay-aversion difference), Barkley
+  page replaced by Noreika 2013. Not verified (not in abstracts): 8,461 people, Kasper d about 0.7, Field N=127, Prevatt "biggest gains",
+  "14% impaired", Safren planning module. Added rows 7 and 8: no adult if-then study and no task-breakdown study found. README `## References`
+  added. `grep -q '## References' README.md && make check` exit 0. Gotchas: WebFetch is redirected by a hook; context-mode-fetch also got 403s.
+  Next: plan-mode-prompt (tag each prompt rule with its evidence row; rows 7 and 8 are design choices only).
+- 2026-12-18 plan-mode-prompt: `coach plan` asks planner or default mode at a terminal (new src/plan_mode.rs); `--mode default|planner`
+  (either order with `--group`, `--mode=x` too); `plan_mode` config key; no prompt without a terminal. Default mode unchanged. 216 unit +
+  70 integration tests; make check exit 0. Terminal path checked once by hand in a Python pty (p, bad answer then Enter, Ctrl-D, d, flag);
+  `script(1)` is useless for this since it injects Ctrl-D. Gotchas: help guide must stay within 80 columns, so plan args read `[--mode M]` and the
+  morning summary was shortened; README config table and CHANGELOG updated. Next: plan-multiselect (inquire crate: needs a reason, ADR note, cargo deny check).
+- 2026-12-18 plan-multiselect: src/select.rs (`Chooser` trait, fake in tests, `Terminal` uses inquire), `planner_command` in main.rs, ADR 0011,
+  inquire 0.9.5 added (+27 crates, cargo deny ok, one duplicate-syn warning). 224 unit + 70 integration tests; make check exit 0. Menu checked by
+  hand in a Python pty (tick, >3 then n and y, Esc). Gotchas: README/help/CHANGELOG say planner mode is half built; the earlier "not built yet"
+  CLI test now expects "needs a terminal". Next: plan-interview (schema v7, coach drives turns, fake client); the biggest feature, consider splitting.
+- 2026-12-18 plan-interview: schema v7 + `show` notes; src/interview.rs (prompt tagged by evidence row, turn schema, loop, fakes), src/interview_ui.rs
+  (inquire Text/Select), `Conversation` for both backends (same hardened child, same request code), `planner_command` saves per task. ADR 0012. 244 unit +
+  70 integration tests; make check exit 0. Checked by hand in a Python pty against a FAKE claude (question, save, edit, Esc). Live claude: one real run, 2026-12-18 (see
+  next entry). Live API backend: NOT TESTED. No clinician or researcher has reviewed the wording (see plan-prompts-review).
+  Gotchas: a flaky test (colour_never_..._pipe) fails if `list` crosses a minute boundary between two runs; `expect(dead_code)` needs cfg_attr(not(test)) when
+  tests use the item; inquire Select shows "type to filter" in its help line. Next: plan-prompts-review (owner reviews wording in interview.rs; ADR 0010 is
+  still Proposed; README Planner section exists, check it for claims).
+- 2026-12-18 plan-interview live run: one real planner run through `claude -p` (default backend, claude-sonnet-5-5, dummy task "write a thank-you note to a
+  neighbour", temp config and database, no ANTHROPIC_ variables). It worked end to end: 4 questions, a proposal, save, `show` printed the notes. Wording
+  findings for the plan-prompts-review owner pass, none fixed yet: (1) step 1 was "put your phone in another room, then sit at the kitchen table", two
+  actions and not the user's own first action ("find a card and a pen"), so the if-then and step 1 disagreed; (2) step 4 had a placeholder, "Dear [name]";
+  (3) one question looked compound ("...or not knowing what to say?") against the one-thing-per-question rule; (4) the estimate was 20 min against the
+  user's 15 (the prompt asks to lean higher, so this is as designed). Latency was not timed. The live API backend is untested.
+- 2026-12-18 plan-interview wording fixes: prompt now says step 1 is the same single action as the "then" part of the if-then (preparation such as moving the phone
+  goes in the obstacle plan), no placeholders or brackets, one question mark per question, and one cue rather than a time and a place together. Checked with ONE
+  real run (a second sample, 5 calls, 2 to 6 s each as seen from the terminal): step 1 matched the if-then, no placeholders, phone advice moved to the obstacle plan.
+  In that run the "when and where" question still stacked two things; the cue rule was added after it and has not been run live. One sample cannot show the model
+  always follows the rules, and the live API backend is still untested. A first driver script of mine answered too early and produced a junk run (discarded).
+- 2026-12-18 plan-prompts-review (partial, passes stays false): interview rules moved to src/planner_prompts.rs as a list; every rule ends with [row N] or [design choice]; tests
+  check tags and that named rows exist in the evidence table, and ban treatment wording. README points to the file and says the wording is unreviewed. 248 unit + 70
+  integration tests; make check exit 0. One more real run (5 calls, 2 to 7 s each): one question per turn with a single question mark, the estimate was asked, step 1 matched
+  the if-then, no placeholders. Not done: the owner's review itself (see Open questions). Next: owner reviews the wording; then flip passes and update ADR 0010 status.
+- 2026-12-18 plan-prompts-review: owner approved the wording; README and the file header now say so and that no clinician or researcher has reviewed it; ADR 0010 Accepted.
+  make check exit 0. All queued features pass. Gotchas: the live API backend is untested; the "no clinician review" caveat must stay wherever the wording is described.
+  Next: use planner mode on real tasks, then decide whether to name a reviewer.
+- 2026-12-18 repo-setup: flipped to passing. Its acceptance command (make check, then the jq-repo-setup check-setup.py) exits 0: 12 passed, 0 failed, 1 skipped (no OpenSSF badge
+  recorded). The feature description and command were not edited. Decision: the live API backend stays untested; the owner chose to leave it. Left: weekly-review.
+

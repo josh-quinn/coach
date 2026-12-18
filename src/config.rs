@@ -1,3 +1,4 @@
+use crate::plan_mode::PlanMode;
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -11,6 +12,7 @@ const DEFAULT_CLAUDE_COMMAND: &str = "claude";
 const DEFAULT_UTC_OFFSET_MINUTES: i32 = 0;
 const DEFAULT_FOCUS_COUNT: usize = 3;
 const DEFAULT_BACKEND: &str = "claude";
+const DEFAULT_PLAN_MODE: &str = "default";
 const UTC_OFFSET_RANGE: std::ops::RangeInclusive<i32> = -720..=840;
 const FOCUS_COUNT_RANGE: std::ops::RangeInclusive<usize> = 1..=5;
 
@@ -22,6 +24,7 @@ const BACKEND: &str = "backend";
 const CLAUDE_COMMAND: &str = "claude_command";
 const UTC_OFFSET_MINUTES: &str = "utc_offset_minutes";
 const FOCUS_COUNT: &str = "focus_count";
+const PLAN_MODE: &str = "plan_mode";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -33,6 +36,7 @@ pub struct Config {
     backend: Option<String>,
     utc_offset_minutes: Option<String>,
     focus_count: Option<String>,
+    plan_mode: Option<String>,
 }
 
 /// The settings `coach today` reads, checked when it runs.
@@ -123,6 +127,12 @@ pub fn keys() -> Vec<Key> {
                 FOCUS_COUNT_RANGE.end()
             ),
         ),
+        key(
+            PLAN_MODE,
+            "The answer plan suggests when it asks planner mode or default mode.",
+            DEFAULT_PLAN_MODE,
+            PlanMode::CHOICES.join(" or "),
+        ),
     ]
 }
 
@@ -142,6 +152,24 @@ impl Config {
                 Backend::CHOICES[0],
                 Backend::CHOICES[1]
             )),
+        }
+    }
+
+    /// Checks `plan_mode` (`default` or `planner`, default `default`): the answer `plan` suggests.
+    pub fn plan_mode(&self) -> Result<PlanMode, String> {
+        match self.plan_mode.as_deref() {
+            None => Ok(PlanMode::Default),
+            Some(word) => PlanMode::CHOICES
+                .contains(&word)
+                .then(|| PlanMode::parse(word))
+                .flatten()
+                .ok_or_else(|| {
+                    format!(
+                        "{PLAN_MODE} must be {} or {}, not {word:?}",
+                        PlanMode::CHOICES[0],
+                        PlanMode::CHOICES[1]
+                    )
+                }),
         }
     }
 
@@ -260,6 +288,7 @@ fn parse(text: &str, home: &Path) -> Result<Config, String> {
         backend: values.remove(BACKEND),
         utc_offset_minutes: values.remove(UTC_OFFSET_MINUTES),
         focus_count: values.remove(FOCUS_COUNT),
+        plan_mode: values.remove(PLAN_MODE),
     })
 }
 
@@ -444,6 +473,34 @@ mod tests {
         assert_eq!(settings(&text), settings(""));
     }
 
+    fn plan_mode(text: &str) -> Result<PlanMode, String> {
+        parse(text, Path::new("/h")).unwrap().plan_mode()
+    }
+
+    #[test]
+    fn plan_mode_defaults_to_default_and_reads_both_values() {
+        assert_eq!(plan_mode(""), Ok(PlanMode::Default));
+        assert_eq!(plan_mode("plan_mode: default\n"), Ok(PlanMode::Default));
+        assert_eq!(plan_mode("plan_mode: planner\n"), Ok(PlanMode::Planner));
+        assert_eq!(plan_mode("plan_mode: \"planner\"\n"), Ok(PlanMode::Planner));
+    }
+
+    #[test]
+    fn a_bad_plan_mode_is_an_error_naming_the_key_and_the_choices() {
+        for text in [
+            "plan_mode: p\n",
+            "plan_mode:\n",
+            "plan_mode: Planner\n",
+            "plan_mode: ask\n",
+        ] {
+            let err = plan_mode(text).unwrap_err();
+            assert!(
+                err.contains("plan_mode") && err.contains("default") && err.contains("planner"),
+                "{text:?}: {err}"
+            );
+        }
+    }
+
     fn backend(text: &str) -> Result<Backend, String> {
         parse(text, Path::new("/h")).unwrap().backend()
     }
@@ -500,7 +557,8 @@ mod tests {
                 "backend",
                 "claude_command",
                 "utc_offset_minutes",
-                "focus_count"
+                "focus_count",
+                "plan_mode"
             ]
         );
         let bare = parse("", Path::new("/h")).unwrap();

@@ -7,7 +7,7 @@ use crate::style::Style;
 
 /// Most tasks sent in one run.
 pub const MAX_TASKS: usize = 25;
-const MAX_STEP_CHARS: usize = 140;
+pub const MAX_STEP_CHARS: usize = 140;
 
 pub const SYSTEM_PROMPT: &str = "You help a person with ADHD turn a list of tasks into small, doable plans. \
 Be kind and neutral. Never scold, shame or pressure. A task that has waited is not a failure.
@@ -75,7 +75,7 @@ pub fn parse_plans(text: &str) -> Result<Vec<PlannedTask>, String> {
     plans.iter().map(parse_one).collect()
 }
 
-fn parse_one(value: &Value) -> Result<PlannedTask, String> {
+pub fn parse_one(value: &Value) -> Result<PlannedTask, String> {
     let int = |key: &str| {
         value
             .get(key)
