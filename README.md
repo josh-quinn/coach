@@ -51,9 +51,17 @@ first and at most 25 per run. For each task it stores a priority (1 to 3, 1 is m
 important), a slot (`work`, `after` or `weekend`), a time estimate and 3 to 7 small steps.
 The first step is tiny, such as "open the banking app". `coach show <id>` prints them.
 
-`plan` needs an Anthropic API key in the `ANTHROPIC_API_KEY` environment variable. coach
-reads it from there only. It never writes the key to the config file or the database, and
-never prints it. Without a key, `plan` stops before it makes any network call.
+By default `plan` runs the `claude` command (Claude Code) headless, so it works under your
+Claude login and needs no API key. Install Claude Code and log in once by running `claude`.
+There is no API bill. A `plan` run is one call and uses your subscription's usage. It starts
+in an empty temporary folder, so none of your projects' instructions or hooks load, and it
+sees no `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_BASE_URL`.
+
+To call the Claude API instead, set `backend: api` in the config and put an Anthropic API
+key in the `ANTHROPIC_API_KEY` environment variable. coach reads it from there only. It
+never writes the key to the config file or the database, and never prints it. Without a
+key, `plan` stops before it makes any network call. coach never switches between the two
+backends by itself.
 
 If a reply fails coach's checks, or the call fails, no task changes and you can run `plan`
 again. Tasks you added after a run wait for the next one.
@@ -102,7 +110,8 @@ Check-in answers stay on this machine, in the same SQLite file as your tasks. Th
 and `today` use no AI and no network.
 
 When `plan` runs, each task's id and text are sent to Anthropic, together with coach's
-instructions. Nothing else is sent: no names, emails, file paths or settings. Every other
+instructions. With the default backend they go through Claude Code under your login. With
+`backend: api` they go straight to the API. Nothing else is sent: no names, emails, file paths or settings. Every other
 command works offline and sends nothing.
 
 ### Config
@@ -113,8 +122,10 @@ that is missing takes its default.
 | Key | Default | Meaning |
 |---|---|---|
 | `db_path` | `~/development/coach/coach.db` | where tasks are stored |
-| `model` | `claude-sonnet-5-5` | the Claude model `plan` uses |
+| `model` | `claude-sonnet-5-5` | the Claude model `plan` uses (both backends) |
 | `effort` | `medium` | how much the model thinks: `low`, `medium`, `high`, `xhigh` or `max` |
+| `backend` | `claude` | how `plan` reaches Claude: `claude` runs the Claude Code CLI under your login, `api` calls the API with `ANTHROPIC_API_KEY`. Checked only when `plan` runs |
+| `claude_command` | `claude` | the Claude Code command the `claude` backend runs |
 | `api_url` | `https://api.anthropic.com` | the API address; plain `http` is allowed only for `127.0.0.1` or `localhost` |
 | `utc_offset_minutes` | `0` | shifts the day `today` uses from UTC, -720 to 840. Ireland: `0` in winter, `60` in summer. Change it by hand when the clocks change |
 | `focus_count` | `3` | the most tasks `today` shows, 1 to 5 |

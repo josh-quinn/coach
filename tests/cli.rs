@@ -349,7 +349,7 @@ fn plan_stores_results_show_prints_steps_and_a_second_plan_has_nothing_to_do() {
     let root = temp_dir("plan");
     add_three(&root);
     let stub = Stub::start("200 OK", messages_reply(&plans_for(&[1, 2, 3])));
-    configure(&root, &format!("api_url: {}\n", stub.url));
+    configure(&root, &format!("backend: api\napi_url: {}\n", stub.url));
 
     let out = coach_with_key(&root, &["plan"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
@@ -396,7 +396,10 @@ fn the_request_carries_the_model_the_key_header_and_only_the_intended_fields() {
     let stub = Stub::start("200 OK", messages_reply(&plans_for(&[1, 2])));
     configure(
         &root,
-        &format!("api_url: {}\nmodel: test-model\neffort: high\n", stub.url),
+        &format!(
+            "backend: api\napi_url: {}\nmodel: test-model\neffort: high\n",
+            stub.url
+        ),
     );
     assert!(coach_with_key(&root, &["plan"]).status.success());
     let requests = stub.finish();
@@ -446,7 +449,7 @@ fn a_malformed_reply_leaves_tasks_unplanned_and_exits_1() {
     ];
     for body in broken {
         let stub = Stub::start("200 OK", body);
-        configure(&root, &format!("api_url: {}\n", stub.url));
+        configure(&root, &format!("backend: api\napi_url: {}\n", stub.url));
         let out = coach_with_key(&root, &["plan"]);
         stub.finish();
         assert_eq!(out.status.code(), Some(1));
@@ -467,7 +470,7 @@ fn a_missing_key_exits_1_before_any_connection() {
     let root = temp_dir("nokey");
     add_three(&root);
     let stub = Stub::start("200 OK", messages_reply(&plans_for(&[1, 2, 3])));
-    configure(&root, &format!("api_url: {}\n", stub.url));
+    configure(&root, &format!("backend: api\napi_url: {}\n", stub.url));
     let out = coach(&root, &["plan"]);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(stderr(&out), "coach: set ANTHROPIC_API_KEY to use plan\n");
@@ -490,7 +493,7 @@ fn an_api_error_exits_1_without_leaking_the_key_and_changes_nothing() {
     let denied =
         r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#;
     let stub = Stub::start("401 Unauthorized", denied.to_string());
-    configure(&root, &format!("api_url: {}\n", stub.url));
+    configure(&root, &format!("backend: api\napi_url: {}\n", stub.url));
     let out = coach_with_key(&root, &["plan"]);
     stub.finish();
     assert_eq!(out.status.code(), Some(1));
@@ -504,7 +507,7 @@ fn an_api_error_exits_1_without_leaking_the_key_and_changes_nothing() {
 fn a_plain_http_api_url_for_another_host_is_refused_without_a_connection() {
     let root = temp_dir("badurl");
     add_three(&root);
-    configure(&root, "api_url: http://example.com\n");
+    configure(&root, "backend: api\napi_url: http://example.com\n");
     let out = coach_with_key(&root, &["plan"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(stderr(&out).contains("api_url"), "{}", stderr(&out));
@@ -715,7 +718,7 @@ fn plan_all_after(root: &Path, plans: &[(i64, i64, i64)]) {
         .collect();
     let reply = messages_reply(&serde_json::json!({ "plans": body }).to_string());
     let stub = Stub::start("200 OK", reply);
-    configure(root, &format!("api_url: {}\n", stub.url));
+    configure(root, &format!("backend: api\napi_url: {}\n", stub.url));
     let out = coach_with_key(root, &["plan"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     stub.finish();
@@ -922,5 +925,299 @@ fn today_takes_no_arguments_and_help_lists_it() {
     let help = stdout(&coach(&root, &["--help"]));
     assert!(help.contains("  today  "), "{help}");
     assert!(help.contains("Every other command"), "{help}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+struct FakeClaude {
+    dir: PathBuf,
+}
+
+impl FakeClaude {
+    /// A stand-in `claude` that records how it was run and prints `reply`, then exits with `code`.
+    fn new(root: &Path, reply: &str, code: i32) -> FakeClaude {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = root.join("fake");
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("claude");
+        fs::write(
+            &script,
+            r#"#!/bin/sh
+d="$(dirname "$0")"
+printf '%s\0' "$@" > "$d/argv"
+cat > "$d/stdin"
+pwd -P > "$d/cwd"
+ls -A > "$d/cwd_listing"
+env | grep '^ANTHROPIC_' | cut -d= -f1 > "$d/env_names"
+cat "$d/reply"
+exit "$(cat "$d/code")"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(dir.join("reply"), reply).unwrap();
+        fs::write(dir.join("code"), code.to_string()).unwrap();
+        FakeClaude { dir }
+    }
+
+    fn command(&self) -> String {
+        self.dir.join("claude").to_string_lossy().into_owned()
+    }
+
+    fn recorded(&self, name: &str) -> String {
+        fs::read_to_string(self.dir.join(name)).unwrap()
+    }
+}
+
+fn envelope_for(plans_json: &str) -> String {
+    serde_json::json!({
+        "type": "result", "subtype": "success", "is_error": false,
+        "result": plans_json,
+        "structured_output": serde_json::from_str::<serde_json::Value>(plans_json).unwrap()
+    })
+    .to_string()
+}
+
+fn coach_claude(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_coach"))
+        .args(args)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("TOOLS_CONFIG", root)
+        .env_remove("JQ_TOOLS_CONFIG")
+        .env("ANTHROPIC_API_KEY", KEY)
+        .env("ANTHROPIC_AUTH_TOKEN", "token-secret")
+        .env("ANTHROPIC_BASE_URL", "http://127.0.0.1:1")
+        .env("HOME", root.join("home"))
+        .output()
+        .unwrap()
+}
+
+fn claude_root(name: &str, fake_reply: &str, code: i32) -> (PathBuf, FakeClaude) {
+    let root = temp_dir(name);
+    add_three(&root);
+    let fake = FakeClaude::new(&root, fake_reply, code);
+    configure(&root, &format!("claude_command: {}\n", fake.command()));
+    (root, fake)
+}
+
+fn nothing_planned(root: &Path) {
+    let out = coach(root, &["show", "1"]);
+    assert!(stdout(&out).contains("not planned yet"), "{}", stdout(&out));
+}
+
+#[test]
+fn the_default_backend_plans_through_claude_without_an_api_key() {
+    let (root, fake) = claude_root("cli-ok", &envelope_for(&plans_for(&[1, 2, 3])), 0);
+    let out = coach(&root, &["plan"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "1  P2  after  ~10 min  open task 1\n\
+         2  P3  weekend  ~20 min  open task 2\n\
+         3  P1  work  ~30 min  open task 3\n\
+         planned 3 tasks, about 60 min in all\n"
+    );
+    assert!(stdout(&coach(&root, &["show", "2"])).contains("do the first part"));
+    assert!(
+        fake.recorded("argv")
+            .starts_with("-p\0--model\0claude-sonnet-5-5\0")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn claude_gets_the_schema_and_flags_and_the_tasks_only_on_stdin() {
+    let (root, fake) = claude_root("cli-args", &envelope_for(&plans_for(&[1, 2, 3])), 0);
+    configure(
+        &root,
+        &format!(
+            "claude_command: {}\nmodel: test-model\neffort: high\n",
+            fake.command()
+        ),
+    );
+    assert!(coach(&root, &["plan"]).status.success());
+    let argv = fake.recorded("argv");
+    let args: Vec<&str> = argv.split_terminator('\0').collect();
+    let after = |flag: &str| args[args.iter().position(|a| *a == flag).unwrap() + 1];
+    assert_eq!(after("--model"), "test-model");
+    assert_eq!(after("--effort"), "high");
+    assert_eq!(after("--output-format"), "json");
+    assert_eq!(after("--tools"), "");
+    assert_eq!(after("--setting-sources"), "");
+    assert!(after("--json-schema").contains("\"plans\""));
+    assert!(args.contains(&"--no-session-persistence"));
+    assert!(!args.contains(&"--bare"));
+    assert!(
+        !argv.contains("three") && !argv.contains("\"tasks\""),
+        "task text in argv"
+    );
+    let stdin: serde_json::Value = serde_json::from_str(&fake.recorded("stdin")).unwrap();
+    assert_eq!(
+        stdin,
+        serde_json::json!({"tasks": [
+            {"id": 1, "text": "one"},
+            {"id": 2, "text": "two"},
+            {"id": 3, "text": "three"}
+        ]})
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn claude_runs_in_an_empty_folder_outside_the_repo_and_home_with_the_anthropic_variables_gone() {
+    let (root, fake) = claude_root("cli-env", &envelope_for(&plans_for(&[1, 2, 3])), 0);
+    assert!(coach_claude(&root, &["plan"]).status.success());
+    let cwd = PathBuf::from(fake.recorded("cwd").trim());
+    let repo = fs::canonicalize(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let home = fs::canonicalize(root.join("home")).unwrap();
+    assert!(
+        !cwd.starts_with(&repo) && !repo.starts_with(&cwd),
+        "{}",
+        cwd.display()
+    );
+    assert!(cwd != home && !home.starts_with(&cwd), "{}", cwd.display());
+    assert!(cwd.starts_with(fs::canonicalize(std::env::temp_dir()).unwrap()));
+    assert_eq!(fake.recorded("cwd_listing"), "");
+    assert!(!cwd.exists(), "the temporary folder was left behind");
+    assert_eq!(fake.recorded("env_names"), "");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_failing_claude_leaves_tasks_unplanned_and_exits_1_with_a_kind_message() {
+    let login = r#"{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}"#;
+    let (root, _fake) = claude_root("cli-login", login, 1);
+    let out = coach(&root, &["plan"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        stderr(&out),
+        "coach: run claude and log in, then try again\n"
+    );
+    nothing_planned(&root);
+    fs::remove_dir_all(root).unwrap();
+
+    let other = r#"{"type":"result","is_error":true,"result":"overloaded"}"#;
+    let (root, _fake) = claude_root("cli-err", other, 1);
+    let out = coach(&root, &["plan"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        stderr(&out),
+        "coach: claude reported an error: overloaded\n"
+    );
+    nothing_planned(&root);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn an_invalid_or_unparseable_claude_reply_changes_nothing() {
+    for (name, reply, expected) in [
+        ("junk", "this is not json".to_string(), "was not understood"),
+        (
+            "badplan",
+            envelope_for(&plans_for(&[1, 2])),
+            "did not pass its checks",
+        ),
+        (
+            "shape",
+            r#"{"is_error":false}"#.to_string(),
+            "was not understood",
+        ),
+    ] {
+        let (root, _fake) = claude_root(&format!("cli-{name}"), &reply, 0);
+        let out = coach(&root, &["plan"]);
+        assert_eq!(out.status.code(), Some(1), "{name}");
+        assert!(stderr(&out).contains(expected), "{}", stderr(&out));
+        nothing_planned(&root);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn a_missing_claude_command_says_it_was_not_found() {
+    let root = temp_dir("cli-missing");
+    add_three(&root);
+    configure(&root, "claude_command: /no/such/dir/claude\n");
+    let out = coach(&root, &["plan"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        stderr(&out),
+        "coach: claude was not found. Install Claude Code and log in, or set backend: api in the config\n"
+    );
+    nothing_planned(&root);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_claude_that_outlives_the_timeout_is_killed() {
+    let root = temp_dir("cli-slow");
+    add_three(&root);
+    let dir = root.join("slow");
+    fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("claude");
+    fs::write(&script, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    configure(&root, &format!("claude_command: {}\n", script.display()));
+    let started = std::time::Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_coach"))
+        .arg("plan")
+        .env("TOOLS_CONFIG", &root)
+        .env("COACH_INTERNAL_CLAUDE_TIMEOUT_MS", "300")
+        .env("HOME", root.join("home"))
+        .output()
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("took longer than"),
+        "{}",
+        stderr(&out)
+    );
+    nothing_planned(&root);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn backend_api_still_demands_the_key_and_never_runs_claude() {
+    let (root, fake) = claude_root("cli-api", &envelope_for(&plans_for(&[1, 2, 3])), 0);
+    configure(
+        &root,
+        &format!("backend: api\nclaude_command: {}\n", fake.command()),
+    );
+    let out = coach(&root, &["plan"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stderr(&out), "coach: set ANTHROPIC_API_KEY to use plan\n");
+    assert!(!fake.dir.join("argv").exists(), "claude must not run");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn an_invalid_backend_stops_plan_only() {
+    let root = temp_dir("cli-badbackend");
+    add_three(&root);
+    configure(&root, "backend: cloud\n");
+    let out = coach(&root, &["plan"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("backend must be claude or api"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(
+        stdout(&coach(&root, &["list"])),
+        "1  one\n2  two\n3  three\n"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn the_help_text_says_plan_uses_the_claude_login_by_default() {
+    let root = temp_dir("cli-help");
+    let help = stdout(&coach(&root, &["--help"]));
+    assert!(
+        help.contains("Claude login") && help.contains("backend: api"),
+        "{help}"
+    );
     fs::remove_dir_all(root).unwrap();
 }

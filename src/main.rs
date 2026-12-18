@@ -1,4 +1,5 @@
 mod anthropic;
+mod claude_cli;
 mod config;
 mod focus;
 mod morning;
@@ -8,9 +9,11 @@ mod store;
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use anthropic::AnthropicPlanner;
-use config::Config;
+use claude_cli::ClaudeCliPlanner;
+use config::{Backend, Config};
 use morning::MorningError;
 use store::{SkipReason, Store};
 
@@ -26,7 +29,8 @@ commands:
   morning                 a quick check-in: sleep, energy, mood (under a minute)
   today                   today's focus: a few tasks, each with its first step
 
-plan needs ANTHROPIC_API_KEY and sends task text to Anthropic. Every other command
+plan runs the claude CLI under your Claude login and sends task text to Anthropic.
+With backend: api in the config it uses ANTHROPIC_API_KEY instead. Every other command
 works offline. Check-in answers stay on this machine.
 
 options:
@@ -205,11 +209,27 @@ fn show(store: &Store, id: i64) -> Result<String, String> {
 }
 
 fn plan_command(config: &Config, store: &Store, key: Option<String>) -> Result<String, String> {
-    let key = key
-        .filter(|k| !k.is_empty())
-        .ok_or("set ANTHROPIC_API_KEY to use plan")?;
-    let planner = AnthropicPlanner::new(&config.api_url, &config.model, &config.effort, &key)?;
-    plan::run(store, &planner)
+    match config.backend()? {
+        Backend::Claude => {
+            let mut planner =
+                ClaudeCliPlanner::new(&config.claude_command, &config.model, &config.effort)?;
+            if let Some(ms) = std::env::var("COACH_INTERNAL_CLAUDE_TIMEOUT_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
+                planner = planner.with_timeout(Duration::from_millis(ms));
+            }
+            plan::run(store, &planner)
+        }
+        Backend::Api => {
+            let key = key
+                .filter(|k| !k.is_empty())
+                .ok_or("set ANTHROPIC_API_KEY to use plan")?;
+            let planner =
+                AnthropicPlanner::new(&config.api_url, &config.model, &config.effort, &key)?;
+            plan::run(store, &planner)
+        }
+    }
 }
 
 fn today_command(config: &Config, store: &Store) -> Result<String, String> {

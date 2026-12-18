@@ -9,7 +9,7 @@ use crate::store::{PlannedTask, Task};
 const API_VERSION: &str = "2026-10-21";
 const MAX_TOKENS: u32 = 16_000;
 const TIMEOUT: Duration = Duration::from_secs(60);
-const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// Plans tasks with one call to the Claude Messages API.
 pub struct AnthropicPlanner {
