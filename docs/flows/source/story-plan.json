@@ -1,0 +1,147 @@
+{
+ "schema_version": 1,
+ "title": "Plan into small steps",
+ "views": [
+  {
+   "id": "v",
+   "type": "workflow",
+   "input": "flow-plan.json"
+  }
+ ],
+ "steps": [
+  {
+   "view": "v",
+   "title": "Start",
+   "body": "Type coach plan.",
+   "focus": [
+    "run"
+   ]
+  },
+  {
+   "view": "v",
+   "title": "Choose a mode",
+   "body": "A terminal asks: planner or default.",
+   "focus": [
+    "mode"
+   ],
+   "trace": {
+    "edges": [
+     "run~mode"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "Default mode",
+   "body": "Collects new tasks, oldest first, up to 25.",
+   "focus": [
+    "batch"
+   ],
+   "trace": {
+    "edges": [
+     "mode~batch"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "One request",
+   "body": "Claude sorts every task into small steps.",
+   "focus": [
+    "ask"
+   ],
+   "trace": {
+    "edges": [
+     "batch~ask"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "Planner mode",
+   "body": "Or pick the tasks you want to work on.",
+   "focus": [
+    "pick"
+   ],
+   "trace": {
+    "edges": [
+     "mode~pick"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "A short interview",
+   "body": "Up to 5 questions per task, one at a time.",
+   "focus": [
+    "talk"
+   ],
+   "trace": {
+    "edges": [
+     "pick~talk"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "Your plan, your edits",
+   "body": "Review a proposed plan. Edit, save or skip.",
+   "focus": [
+    "edit"
+   ],
+   "trace": {
+    "edges": [
+     "talk~edit"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "Every field is checked",
+   "body": "A bad reply changes nothing.",
+   "focus": [
+    "check"
+   ],
+   "trace": {
+    "edges": [
+     "edit~check"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "Saved",
+   "body": "Default mode saves the batch; planner mode saves each task.",
+   "focus": [
+    "save"
+   ],
+   "trace": {
+    "edges": [
+     "check~save"
+    ],
+    "action": "trace"
+   }
+  },
+  {
+   "view": "v",
+   "title": "Read it",
+   "body": "coach show prints steps, estimate and cues.",
+   "focus": [
+    "show"
+   ],
+   "trace": {
+    "edges": [
+     "save~show"
+    ],
+    "action": "trace"
+   }
+  }
+ ]
+}

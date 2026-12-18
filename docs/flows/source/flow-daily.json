@@ -1,0 +1,146 @@
+{
+ "schema_version": 2,
+ "diagram_type": "workflow",
+ "meta": {
+  "title": "Flow 3: Daily loop",
+  "output": "flow.html",
+  "quality_profile": "showcase"
+ },
+ "lanes": [
+  {
+   "id": "you",
+   "label": "You"
+  },
+  {
+   "id": "coach",
+   "label": "coach"
+  },
+  {
+   "id": "store",
+   "label": "SQLite"
+  },
+  {
+   "id": "finish",
+   "label": "Finish"
+  },
+  {
+   "id": "aside",
+   "label": "Set aside"
+  }
+ ],
+ "mainPath": [
+  "morning",
+  "checkin",
+  "today",
+  "pick",
+  "start",
+  "done"
+ ],
+ "nodes": [
+  {
+   "id": "morning",
+   "lane": "you",
+   "col": 0,
+   "type": "frontend",
+   "label": "coach morning",
+   "sublabel": "under a minute",
+   "width": 140
+  },
+  {
+   "id": "checkin",
+   "lane": "store",
+   "col": 1,
+   "type": "database",
+   "label": "Check-in saved",
+   "sublabel": "3 answers, on this machine",
+   "width": 140
+  },
+  {
+   "id": "today",
+   "lane": "you",
+   "col": 2,
+   "type": "frontend",
+   "label": "coach today",
+   "sublabel": "no AI, no network",
+   "width": 140
+  },
+  {
+   "id": "pick",
+   "lane": "coach",
+   "col": 3,
+   "type": "backend",
+   "label": "Pick 1 to 3 tasks",
+   "sublabel": "fewer when tired",
+   "width": 140
+  },
+  {
+   "id": "start",
+   "lane": "you",
+   "col": 4,
+   "type": "external",
+   "label": "Do the first step",
+   "sublabel": "tiny, e.g. open the app",
+   "width": 140
+  },
+  {
+   "id": "done",
+   "lane": "finish",
+   "col": 5,
+   "type": "frontend",
+   "label": "coach done 3 --took 25",
+   "sublabel": "minutes optional, kept",
+   "width": 150
+  },
+  {
+   "id": "skip",
+   "lane": "aside",
+   "col": 5,
+   "type": "frontend",
+   "label": "coach skip 3 frozen",
+   "sublabel": "reason kept, not a failure",
+   "width": 150
+  }
+ ],
+ "edges": [
+  {
+   "id": "e1",
+   "from": "morning",
+   "to": "checkin",
+   "variant": "emphasis",
+   "label": "3 questions, 1-5"
+  },
+  {
+   "id": "e2",
+   "from": "checkin",
+   "to": "today",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e3",
+   "from": "today",
+   "to": "pick",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e4",
+   "from": "pick",
+   "to": "start",
+   "variant": "emphasis"
+  },
+  {
+   "id": "e5",
+   "from": "start",
+   "to": "done",
+   "variant": "emphasis",
+   "label": "finished"
+  },
+  {
+   "id": "e6",
+   "from": "start",
+   "to": "skip",
+   "variant": "dashed",
+   "label": "stuck",
+   "role": "branch"
+  }
+ ]
+}
