@@ -121,8 +121,8 @@
    "lane": "store",
    "col": 5,
    "type": "database",
-   "label": "Save plan",
-   "sublabel": "one task at a time",
+   "label": "Save plans",
+   "sublabel": "batch or one task at a time",
    "width": 150
   },
   {
