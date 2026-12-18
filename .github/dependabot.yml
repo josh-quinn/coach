@@ -2,6 +2,9 @@ version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
+    commit-message: # Conventional Commits, as the commits check requires
+      prefix: build
+      include: scope
     schedule:
       interval: weekly
     cooldown:
@@ -11,6 +14,9 @@ updates:
         update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
+    commit-message:
+      prefix: ci
+      include: scope
     schedule:
       interval: weekly
     cooldown:
