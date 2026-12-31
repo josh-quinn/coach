@@ -11,10 +11,10 @@ setup:
   team: solo
   github_plan: pro
   owner: Josh Quinn (personal project)
-  licence: none yet               # no LICENSE file; crate has publish = false
+  licence: Apache-2.0             # ADR 0013; crate has publish = false
   languages: [rust]
   target: OSPS Baseline level 1 and 2 controls that apply to a private repository
-  security_contact: jbq.dev@gmail.com
+  security_contact: https://github.com/josh-quinn/coach/security/advisories/new
   decisions: docs/adr/            # 0002 records this setup
   skipped:                        # controls left out on purpose, with the reason
     - OSPS-QA-07.01: solo maintainer, no second reviewer (ruleset requires 0 approvals)

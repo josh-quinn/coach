@@ -9,8 +9,9 @@
 
 ## Reporting a vulnerability
 
-Please **do not open an issue**. Email **jbq.dev@gmail.com** with "coach security" in the
-subject.
+Please **do not open an issue**. Report it privately through GitHub:
+[Report a vulnerability](https://github.com/josh-quinn/coach/security/advisories/new)
+(the **Security** tab, then **Report a vulnerability**). Only you and the maintainer can see the report.
 
 Include what you did, what happened, the version (`coach --version`), and your environment.
 
