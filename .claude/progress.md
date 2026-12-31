@@ -60,7 +60,7 @@ still to come from the owner.
 
 - What does coach do? (README one-liner and Cargo.toml description.) Draft from the brief:
   "An ADHD-friendly task capture and daily-focus coach for the terminal."
-- Which licence, if any? (No LICENSE until the owner names one.)
+- Which licence, if any? RESOLVED 2026-12-31: Apache-2.0 (ADR 0013, PR 14). Owner may monetise via an app or hosted service; the CLI source is free for anyone to use.
 - Decided (2026-12-11): use / extend / build? See "Research" below. Recommendation:
   build a lean MVP. RESOLVED 2026-12-11: owner chose to build.
 
@@ -358,4 +358,12 @@ scores, and ask one question: what helped?
   Next: use planner mode on real tasks, then decide whether to name a reviewer.
 - 2026-12-18 repo-setup: flipped to passing. Its acceptance command (make check, then the jq-repo-setup check-setup.py) exits 0: 12 passed, 0 failed, 1 skipped (no OpenSSF badge
   recorded). The feature description and command were not edited. Decision: the live API backend stays untested; the owner chose to leave it. Left: weekly-review.
-
+- 2026-12-18 to 2026-12-31 going public: the local milestone commits were squash-merged to main as PRs 2 to 14 (backup of the old local history on branch
+  backup/local-main-history, local only). The repo went public on 2026-12-18 after a gitleaks scan of the full history (clean) and an extended .gitignore; secret
+  scanning and push protection were then enabled. README redesigned (badges, animated SVG flows from archify with sources in docs/flows/source, real CLI output,
+  short privacy and research sections, guide moved to docs/GUIDE.md). Review found one real issue, fixed: the database file was created with the default umask,
+  now 0600. CI: the commits job now checks only the PR title, because squash merge is the only method and Copilot Autofix commits ("Potential fix for ...") failed
+  the per-commit check. Licence: Apache-2.0 (ADR 0013). Gotchas: the delegated review subagent was blocked by the auto-mode classifier, so the review was
+  a limited self-review; force-push and merge calls needed the owner's explicit allow; `git add -A docs` stages the owner's untracked files, so add paths by name.
+  Still open: private vulnerability reporting is off (SECURITY.md points to the owner's email); the architecture diagram predates planner mode; the live API
+  backend is untested; no clinician review of the interview wording; weekly-review not started (owner declined).
