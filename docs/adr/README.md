@@ -18,3 +18,4 @@ becomes "Superseded by NNNN".
 | [0010](0010-add-a-planner-mode-to-plan.md) | Add a planner mode to `coach plan` | Accepted (resume clause superseded by 0012) |
 | [0011](0011-use-inquire-for-the-planner-multi-select.md) | Use inquire for the planner multi-select | Accepted |
 | [0012](0012-send-the-whole-transcript-on-every-interview-turn.md) | Send the whole transcript on every interview turn | Accepted |
+| [0013](0013-license-coach-under-apache-2-0.md) | Licence coach under Apache-2.0 | Accepted |

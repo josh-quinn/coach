@@ -16,7 +16,7 @@ Pick a few for today. Your data stays in one file on your machine.
 ![Works with Claude Code](https://img.shields.io/badge/works%20with-Claude%20Code-D97757)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-FE5196?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org)
 ![Status](https://img.shields.io/badge/status-early%20development-yellow)
-![Licence](https://img.shields.io/badge/licence-not%20yet%20chosen-lightgrey)
+[![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Privacy](#privacy) · [Research](#the-research-in-short) · [Full guide](docs/GUIDE.md) · [Sources](#references)
 
@@ -28,7 +28,7 @@ Pick a few for today. Your data stays in one file on your machine.
 
 </div>
 
-> **Status:** early development. coach is a personal project with no release and no licence yet; an app will follow.
+> **Status:** early development. coach is a personal project with no release yet, licensed under [Apache-2.0](LICENSE); an app will follow.
 > It is a task tool, **not therapy or treatment**, and it makes no claim to treat ADHD or any other condition.
 
 ## Quick start
