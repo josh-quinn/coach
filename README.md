@@ -22,9 +22,9 @@ Pick a few for today. Your data stays in one file on your machine.
 
 <br>
 
-<a href="docs/coach-cli-architecture.webm"><img src="docs/coach-cli-architecture-light.svg" alt="coach architecture: the CLI, the SQLite store, the focus picker, and the two Claude backends" width="860"></a>
+<a href="docs/coach-cli-architecture-light.svg"><img src="docs/coach-cli-architecture-light.svg" alt="coach architecture: the CLI, the SQLite store, the focus picker, planner mode, and the two Claude backends" width="860"></a>
 
-<sub>How coach is put together (planner mode adds an interview step on top of `plan`). <a href="docs/coach-cli-architecture.webm">Full-size video (WebM)</a>.</sub>
+<sub>How coach is put together. Click for full size.</sub>
 
 </div>
 

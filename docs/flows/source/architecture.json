@@ -1,0 +1,283 @@
+{
+ "schema_version": 1,
+ "diagram_type": "architecture",
+ "meta": {
+  "title": "coach CLI architecture",
+  "output": "architecture.html",
+  "quality_profile": "showcase"
+ },
+ "layout": {
+  "mode": "auto"
+ },
+ "components": [
+  {
+   "id": "user",
+   "type": "external",
+   "label": "User",
+   "sublabel": "terminal / shell"
+  },
+  {
+   "id": "main",
+   "type": "backend",
+   "label": "main.rs",
+   "sublabel": "parse args, dispatch commands"
+  },
+  {
+   "id": "help",
+   "type": "backend",
+   "label": "help + completions",
+   "sublabel": "guide, bash/zsh/fish"
+  },
+  {
+   "id": "capture",
+   "type": "backend",
+   "label": "interactive",
+   "sublabel": "add -i, @group Tab"
+  },
+  {
+   "id": "morning",
+   "type": "backend",
+   "label": "morning",
+   "sublabel": "sleep, energy, mood"
+  },
+  {
+   "id": "focus",
+   "type": "backend",
+   "label": "focus",
+   "sublabel": "today: fixed picking rule"
+  },
+  {
+   "id": "plan",
+   "type": "backend",
+   "label": "plan",
+   "sublabel": "mode, batch, validate, save"
+  },
+  {
+   "id": "claude_cli",
+   "type": "backend",
+   "label": "claude_cli",
+   "sublabel": "default backend"
+  },
+  {
+   "id": "anthropic",
+   "type": "backend",
+   "label": "anthropic",
+   "sublabel": "api backend (ureq)"
+  },
+  {
+   "id": "store",
+   "type": "database",
+   "label": "store",
+   "sublabel": "SQLite, schema v7"
+  },
+  {
+   "id": "config",
+   "type": "database",
+   "label": "config",
+   "sublabel": "flat file settings"
+  },
+  {
+   "id": "claude",
+   "type": "cloud",
+   "label": "claude -p",
+   "sublabel": "your login"
+  },
+  {
+   "id": "api",
+   "type": "cloud",
+   "label": "Claude API",
+   "sublabel": "needs API key"
+  },
+  {
+   "id": "mode",
+   "type": "backend",
+   "label": "plan_mode",
+   "sublabel": "planner or default?"
+  },
+  {
+   "id": "select",
+   "type": "backend",
+   "label": "select",
+   "sublabel": "space-bar multi-select"
+  },
+  {
+   "id": "interview",
+   "type": "backend",
+   "label": "interview",
+   "sublabel": "up to 5 questions a task"
+  },
+  {
+   "id": "prompts",
+   "type": "backend",
+   "label": "planner_prompts",
+   "sublabel": "rules tagged by evidence"
+  }
+ ],
+ "connections": [
+  {
+   "id": "u-main",
+   "from": "user",
+   "to": "main",
+   "label": "coach <cmd>",
+   "variant": "emphasis"
+  },
+  {
+   "id": "main-help",
+   "from": "main",
+   "to": "help",
+   "label": "--help"
+  },
+  {
+   "id": "main-cap",
+   "from": "main",
+   "to": "capture",
+   "label": "add -i"
+  },
+  {
+   "id": "main-morning",
+   "from": "main",
+   "to": "morning",
+   "label": "morning"
+  },
+  {
+   "id": "main-focus",
+   "from": "main",
+   "to": "focus",
+   "label": "today"
+  },
+  {
+   "id": "main-plan",
+   "from": "main",
+   "to": "plan",
+   "label": "plan"
+  },
+  {
+   "id": "main-store",
+   "from": "main",
+   "to": "store",
+   "label": "add, list, done"
+  },
+  {
+   "id": "main-config",
+   "from": "main",
+   "to": "config",
+   "label": "load"
+  },
+  {
+   "id": "morning-store",
+   "from": "morning",
+   "to": "store",
+   "label": "checkins"
+  },
+  {
+   "id": "focus-store",
+   "from": "focus",
+   "to": "store",
+   "label": "reads tasks"
+  },
+  {
+   "id": "plan-store",
+   "from": "plan",
+   "to": "store",
+   "label": "one transaction"
+  },
+  {
+   "id": "plan-cli",
+   "from": "plan",
+   "to": "claude_cli",
+   "label": "backend: claude",
+   "variant": "emphasis"
+  },
+  {
+   "id": "plan-api",
+   "from": "plan",
+   "to": "anthropic",
+   "label": "backend: api",
+   "variant": "dashed"
+  },
+  {
+   "id": "cli-claude",
+   "from": "claude_cli",
+   "to": "claude",
+   "label": "headless"
+  },
+  {
+   "id": "api-call",
+   "from": "anthropic",
+   "to": "api",
+   "label": "HTTPS",
+   "variant": "dashed"
+  },
+  {
+   "id": "plan-mode",
+   "from": "plan",
+   "to": "mode",
+   "label": "asks at a terminal"
+  },
+  {
+   "id": "mode-select",
+   "from": "mode",
+   "to": "select",
+   "label": "planner",
+   "variant": "emphasis"
+  },
+  {
+   "id": "select-int",
+   "from": "select",
+   "to": "interview",
+   "label": "ticked tasks"
+  },
+  {
+   "id": "int-prompts",
+   "from": "interview",
+   "to": "prompts",
+   "label": "wording"
+  },
+  {
+   "id": "int-cli",
+   "from": "interview",
+   "to": "claude_cli",
+   "label": "each turn",
+   "variant": "emphasis"
+  },
+  {
+   "id": "int-api",
+   "from": "interview",
+   "to": "anthropic",
+   "label": "each turn",
+   "variant": "dashed"
+  },
+  {
+   "id": "int-store",
+   "from": "interview",
+   "to": "store",
+   "label": "save each task"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "Local only",
+   "items": [
+    "add, list, done, skip, today, morning need no network",
+    "Tasks live in one SQLite file"
+   ]
+  },
+  {
+   "dot": "emerald",
+   "title": "plan",
+   "items": [
+    "Default mode: one batched call, fully validated",
+    "Planner mode: pick tasks, interview, edit, save each",
+    "Claude login by default; API key path optional"
+   ]
+  },
+  {
+   "dot": "rose",
+   "title": "Safety",
+   "items": [
+    "ANTHROPIC_ variables stripped from the claude child"
+   ]
+  }
+ ]
+}
