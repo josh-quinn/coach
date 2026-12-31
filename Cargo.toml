@@ -4,7 +4,8 @@ version = "0.1.0"
 edition = "2024"
 description = "coach: a command-line tool (early development)"
 repository = "https://github.com/josh-quinn/coach"
-# No licence chosen yet: never publish to crates.io until one is.
+license = "Apache-2.0"
+# Licensed, but still not published: releasing to crates.io is the owner's call.
 publish = false
 
 [dependencies]

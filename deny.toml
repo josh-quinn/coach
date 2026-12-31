@@ -28,7 +28,7 @@ confidence-threshold = 0.9
 unused-allowed-license = "allow"
 
 [licenses.private]
-# coach has no licence yet and is never published (publish = false), so skip it.
+# coach itself is Apache-2.0 and never published (publish = false); skipping it here is harmless.
 ignore = true
 
 [bans]

@@ -10,7 +10,7 @@ coach is a Rust command-line tool (an app will follow). The rules for every chan
 4. **No secrets in history.** Run `make hooks` once per clone; never use `--no-verify`.
 5. **Dependencies**: prefer the standard library; a new crate needs a reason in the PR and
    must pass `cargo deny check`. Every GitHub Action is pinned by commit SHA.
-6. **No licence yet**: do not add a LICENSE or publish the crate; the owner decides.
+6. **Licence**: Apache-2.0 (ADR 0013). Do not publish the crate or change the licence; the owner decides.
 7. Ask the owner before outward-facing actions (releases, tags, repository settings).
 
 Commands: `make build`, `make test`, `make lint`, `make check` (everything CI runs), `make hooks`.
